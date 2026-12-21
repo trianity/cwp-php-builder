@@ -1,0 +1,6 @@
+# Supported OS and PHP minor version pairs: "<os-id> <php-minor>".
+#
+# A pair is added only after its profiles exist and its integration run on a
+# disposable server has passed (docs/architecture/standalone-builder.md 7).
+# The existing hooks/el10 and hooks/el9/8.6 material is not support evidence.
+el9 8.5

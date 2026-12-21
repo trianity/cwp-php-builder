@@ -190,7 +190,7 @@ _cpb_plan_runtime() {
     for record in "${CPB_RUNTIME[@]}"; do
         IFS='|' read -r name strategy repo pkg note <<<"${record}"
         if [[ -n "${note}" ]]; then
-            printf '  %-21s %-18s %-10s from %s  %s\n' "${name}" "${strategy}" "${repo}" "${pkg}" "${note}"
+            printf '  %-21s %-18s %-10s from %-18s %s\n' "${name}" "${strategy}" "${repo}" "${pkg}" "${note}"
         else
             printf '  %-21s %-18s %-10s from %s\n' "${name}" "${strategy}" "${repo}" "${pkg}"
         fi
@@ -251,7 +251,7 @@ _cpb_plan_extensions() {
         fi
         case "${build}" in
         builtin) builtin+=("${name}") ;;
-        bundled) bundled+=("${name} (${source})") ;;
+        bundled) bundled+=("$(printf '    %-11s %s' "${name}" "${source}")") ;;
         *)
             shown="${pin}"
             [[ "${pin}" == sha256:* ]] && shown="${pin:0:19}"
@@ -262,7 +262,9 @@ _cpb_plan_extensions() {
     done
     printf 'Extensions\n'
     _cpb_kv 'built in' "$(_cpb_join ', ' "${builtin[@]}")"
-    _cpb_kv bundled "$(_cpb_join ', ' "${bundled[@]}")"
+    printf '  bundled (%d, enabled by configure):\n' "${#bundled[@]}"
+    ((${#bundled[@]} > 0)) || printf '    none\n'
+    ((${#bundled[@]} == 0)) || printf '%s\n' "${bundled[@]}"
     printf '  separately compiled:\n'
     ((${#separate[@]} > 0)) || printf '    none\n'
     ((${#separate[@]} == 0)) || printf '%s\n' "${separate[@]}"

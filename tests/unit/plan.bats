@@ -135,9 +135,9 @@ section() {
     run section 'Runtime dependency strategy'
     assert_line '  order:  1 distribution RPM, 2 approved-repository RPM, 3 locally built versioned RPM, 4 isolated private library'
     assert_line '  private runtime libraries planned: none (1 pending decision)'
-    assert_line '  openssl-libs          distribution-rpm   baseos     from openssl-devel  system OpenSSL'
+    assert_line '  openssl-libs          distribution-rpm   baseos     from openssl-devel      system OpenSSL'
     assert_line '  libsodium             approved-repo-rpm  epel       from libsodium-devel'
-    assert_line '  c-client              pending            -          from c-client-devel  source undecided (FX-1)'
+    assert_line '  c-client              pending            -          from c-client-devel     source undecided (FX-1)'
     assert_line '  bundled with PHP:    pcre2 (bundled with php-src, JIT enabled)'
 }
 
@@ -176,7 +176,10 @@ section() {
     run section Extensions
     assert_output "$(printf '%s\n' \
         '  built in:            opcache' \
-        '  bundled:             openssl (--with-openssl), sodium (--with-sodium), mbstring (--enable-mbstring)' \
+        '  bundled (3, enabled by configure):' \
+        '    openssl     --with-openssl' \
+        '    sodium      --with-sodium' \
+        '    mbstring    --enable-mbstring' \
         '  separately compiled:' \
         '    apcu        pecl  required     5.1.28   pin: sha256:e8f63f0fb2d0' \
         '    memcache    pecl  required     8.2      pin: pending  open: FX-3' \
@@ -310,6 +313,14 @@ section() {
         run_fixture_plan 8.5.14
         assert_equal "${output}" "${first}"
     )
+}
+
+@test "plan: output is printable ASCII without trailing whitespace" {
+    run_fixture_plan 8.5.14
+    assert_success
+    run env LC_ALL=C grep -n -e '[^[:print:]]' -e '[[:space:]]$' <<<"${output}"
+    assert_failure 1
+    assert_output ''
 }
 
 @test "plan: output contains no host-specific paths" {

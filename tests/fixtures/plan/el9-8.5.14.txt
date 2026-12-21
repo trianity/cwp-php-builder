@@ -1,0 +1,272 @@
+PHP-FPM build plan
+==================
+
+Status
+  plan:                valid
+  complete:            no, 8 blocking items (see "Blocking items")
+  host prerequisites:  not verified by plan (the check command verifies them, roadmap P04)
+  execution-ready:     no
+
+Target
+  os:                  el9 (AlmaLinux 9)
+  architecture:        x86_64
+  php version:         8.5.14
+  thread safety:       nts
+
+Profiles
+  profile source:      repository
+  support matrix:      profiles/support-matrix (entry: el9 8.5)
+  os profile:          profiles/os/el9.sh
+  php profile:         profiles/php/8.5.sh
+  version manifest:    profiles/php/8.5.versions
+
+Source archive
+  url:                 https://www.php.net/distributions/php-8.5.14.tar.xz
+  sha256:              1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e
+  verified by plan:    no (the fetch phase verifies the digest before extraction, roadmap P05)
+
+Installation (CWP contract)
+  prefix:              /opt/alt/php-fpm85/usr
+  cli binary:          /opt/alt/php-fpm85/usr/bin/php
+  fpm binary:          /opt/alt/php-fpm85/usr/sbin/php-fpm
+  php.ini directory:   /opt/alt/php-fpm85/usr/php
+  ini scan directory:  /opt/alt/php-fpm85/usr/php/php.d
+  fpm configuration:   /opt/alt/php-fpm85/usr/etc/php-fpm.conf
+  pool directory:      /opt/alt/php-fpm85/usr/etc/php-fpm.d
+  user pools:          /opt/alt/php-fpm85/usr/etc/php-fpm.d/users (CWP-owned, never written)
+  socket directory:    /opt/alt/php-fpm85/usr/var/sockets
+  service:             php-fpm85
+  unit file:           /usr/lib/systemd/system/php-fpm85.service
+
+Repositories
+  baseos         distribution  AlmaLinux 9 BaseOS
+  appstream      distribution  AlmaLinux 9 AppStream
+  crb            approved      AlmaLinux 9 CodeReady Linux Builder
+  epel           approved      Extra Packages for Enterprise Linux 9
+  approved repositories are verified, never enabled, by the builder (Q-03)
+
+Build packages
+  build-tool
+    autoconf                    appstream  need: upstream  V1: installed
+    gcc                         appstream  need: upstream  V1: installed
+    gcc-c++                     appstream  need: upstream  V1: installed
+    make                        baseos     need: upstream  V1: installed
+    pkgconf-pkg-config          baseos     need: upstream  V1: installed
+    tar                         baseos     need: builder   V1: not observed
+    xz                          baseos     need: builder   V1: not observed
+  devel-header
+    bzip2-devel                 appstream  need: upstream  V1: not observed
+    freetype-devel              appstream  need: upstream  V1: not observed
+    gmp-devel                   appstream  need: upstream  V1: not observed
+    libXpm-devel                appstream  need: upstream  V1: not observed
+    libargon2-devel             crb        need: upstream  V1: not observed
+    libavif-devel               epel       need: upstream  V1: not observed
+    libcurl-devel               appstream  need: upstream  V1: not observed
+    libicu-devel                appstream  need: upstream  V1: not observed
+    libjpeg-turbo-devel         appstream  need: upstream  V1: not observed
+    libpng-devel                appstream  need: upstream  V1: not observed
+    libsodium-devel             epel       need: upstream  V1: not observed
+    libtidy-devel               crb        need: upstream  V1: not observed
+    libwebp-devel               appstream  need: upstream  V1: not observed
+    libxml2-devel               appstream  need: upstream  V1: not observed
+    libxslt-devel               appstream  need: upstream  V1: not observed
+    libzip-devel                appstream  need: upstream  V1: not observed
+    oniguruma-devel             crb        need: upstream  V1: not observed
+    openssl-devel               appstream  need: upstream  V1: not observed
+    sqlite-devel                appstream  need: upstream  V1: not observed
+    systemd-devel               appstream  need: upstream  V1: not observed
+    zlib-devel                  appstream  need: upstream  V1: not observed
+  ext-dependency
+    ImageMagick-devel           epel       need: dep-map   V1: not observed
+    aspell-devel                appstream  need: dep-map   V1: not observed
+    krb5-devel                  appstream  need: dep-map   V1: not observed
+  private-decision
+    uw-imap-devel               -          need: dep-map   V1: not observed
+  repository assignments: assumed (none observed)
+
+Declared but not needed
+  none
+
+V1 observations
+  source:                   V1, disposable EL9 CWP test server, partial rpm query, December 2026
+  installed, needed:        gcc gcc-c++ make autoconf pkgconf-pkg-config
+  installed, not needed:    automake
+  absent, needed:           none
+  absent, not needed:       libtool bison re2c cmake
+  an observation is not a verified prerequisite; the check command re-checks every package
+
+Runtime dependency strategy
+  order:  1 distribution RPM, 2 approved-repository RPM, 3 locally built versioned RPM, 4 isolated private library
+  private runtime libraries planned: none (1 pending decision)
+  openssl-libs          distribution-rpm   baseos     from openssl-devel      system OpenSSL 3 (AC-07)
+  libzip                distribution-rpm   appstream  from libzip-devel       RPM instead of a private libzip build
+  oniguruma             distribution-rpm   appstream  from oniguruma-devel    headers from crb
+  libicu                distribution-rpm   appstream  from libicu-devel
+  libargon2             distribution-rpm   appstream  from libargon2-devel    headers from crb
+  libtidy               approved-repo-rpm  crb        from libtidy-devel
+  libavif               approved-repo-rpm  epel       from libavif-devel      RPM, never a source build into /usr (F-06, O-05)
+  libsodium             approved-repo-rpm  epel       from libsodium-devel
+  ImageMagick-libs      approved-repo-rpm  epel       from ImageMagick-devel
+  c-client              pending            -          from uw-imap-devel      D-1: approved RPM, local RPM or static build (Q-10)
+  bundled with PHP:    pcre2 (bundled with php-src 8.5.14, JIT enabled; no system or private PCRE2)
+
+Locations (planned; plan creates nothing)
+  builder state:       /var/lib/cwp-php-builder
+  lock:                /var/lib/cwp-php-builder/lock
+  source cache:        /var/lib/cwp-php-builder/cache/1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e
+  workspace:           /var/lib/cwp-php-builder/work/<run-id>
+  build tree:          /var/lib/cwp-php-builder/work/<run-id>/build
+  staging root:        /var/lib/cwp-php-builder/work/<run-id>/stage
+  candidate:           /opt/alt/php-fpm85/usr.new-<run-id>
+  previous:            /opt/alt/php-fpm85/usr.prev-<run-id>
+  manifests:           /var/lib/cwp-php-builder/manifests/php-fpm85
+  backups:             /var/lib/cwp-php-builder/backups/php-fpm85/<run-id>
+  logs:                /var/lib/cwp-php-builder/logs/<run-id>.log
+  workspace decision:  pending (Q-09): architecture default above; /usr/local/src/cwp-php-builder evaluated
+
+Build environment (planned)
+  environment:         env -i with PATH=/usr/bin:/usr/sbin, HOME, LANG=C.UTF-8, TMPDIR=<workspace>/tmp
+  compiler flags:      CFLAGS=-O2 -g0, LDFLAGS empty (architecture 5.1; reviewed in P05)
+  inherited flags:     none: compiler, linker and pkg-config variables of the caller are not passed
+  jobs:                computed at build time: max(1, min(nproc, MemAvailable MiB / 1200))
+
+Configure arguments (42, one array element each, in order)
+   1  --prefix=/opt/alt/php-fpm85/usr
+   2  --with-config-file-path=/opt/alt/php-fpm85/usr/php
+   3  --with-config-file-scan-dir=/opt/alt/php-fpm85/usr/php/php.d
+   4  --with-libdir=lib64
+   5  --enable-fpm
+   6  --with-fpm-systemd
+   7  --with-openssl
+   8  --with-zlib
+   9  --with-bz2
+  10  --with-curl
+  11  --with-gettext
+  12  --with-iconv
+  13  --with-gmp
+  14  --with-tidy
+  15  --with-xsl
+  16  --with-zip
+  17  --enable-mbstring
+  18  --enable-intl
+  19  --enable-soap
+  20  --enable-phar
+  21  --enable-bcmath
+  22  --enable-calendar
+  23  --enable-exif
+  24  --enable-ftp
+  25  --enable-pcntl
+  26  --enable-posix
+  27  --enable-sockets
+  28  --enable-sysvmsg
+  29  --enable-sysvsem
+  30  --enable-sysvshm
+  31  --enable-gd
+  32  --with-jpeg
+  33  --with-freetype
+  34  --with-webp
+  35  --with-avif
+  36  --with-xpm
+  37  --enable-gd-jis-conv
+  38  --with-mysqli
+  39  --with-pdo-mysql=mysqlnd
+  40  --with-mysql-sock=/var/lib/mysql/mysql.sock
+  41  --with-sodium
+  42  --with-password-argon2
+
+Extensions
+  built in:            opcache
+  bundled (28, enabled by configure):
+    openssl     --with-openssl
+    zlib        --with-zlib
+    bz2         --with-bz2
+    curl        --with-curl
+    gettext     --with-gettext
+    iconv       --with-iconv
+    gmp         --with-gmp
+    tidy        --with-tidy
+    xsl         --with-xsl
+    zip         --with-zip
+    mbstring    --enable-mbstring
+    intl        --enable-intl
+    soap        --enable-soap
+    phar        --enable-phar
+    bcmath      --enable-bcmath
+    calendar    --enable-calendar
+    exif        --enable-exif
+    ftp         --enable-ftp
+    pcntl       --enable-pcntl
+    posix       --enable-posix
+    sockets     --enable-sockets
+    sysvmsg     --enable-sysvmsg
+    sysvsem     --enable-sysvsem
+    sysvshm     --enable-sysvshm
+    gd          --enable-gd
+    mysqli      --with-mysqli
+    pdo_mysql   --with-pdo-mysql
+    sodium      --with-sodium
+  separately compiled:
+    imap        git   required     1.1.2    pin: pending  open: Q-02, D-1
+    redis       pecl  required     6.3.0    pin: pending
+    imagick     pecl  required     3.8.1    pin: pending
+    apcu        pecl  required     5.1.28   pin: pending
+    memcache    pecl  required     8.2      pin: pending  open: Q-01, D-2
+    pspell      pecl  conditional  1.0.1    pin: pending  open: Q-07
+  optional, not selected:
+    memcached   pecl
+
+Build phases
+   1  resolve         profiles, version and dependencies (this command)  P03
+   2  preflight       OS, architecture, root, lock, repositories, disk   P04
+   3  packages        install the selected packages (additive only)      P05
+   4  fetch           download into the cache and verify sha256          P05
+   5  configure       clean environment, arguments listed above          P05
+   6  compile         make with the job count computed at build time     P05
+   7  stage_install   make install into the staging root                 P06
+   8  extensions      phpize builds against the staged PHP               P07-P08
+   9  stage_verify    stage tests, see verification phases               P06-P08
+  10  render          php.ini, php.d, pools, unit, Monit template        P10
+  11  candidate_test  configuration test of the candidate tree           P10
+  12  activate        directory swap and one service restart             P11
+  13  live_verify     live checks, automatic rollback on failure         P11
+  14  integrate       csf.pignore entries, Monit only if installed       P11
+  15  cleanup         remove the workspace, keep one previous tree       P11
+
+Verification phases
+  stage_verify    version, NTS, CLI start, PCRE JIT, no NEEDED libpcre2, OpenSSL 3, ldd ownership, each extension (P06-P08)
+  candidate_test  php-fpm -t and php -m with the candidate configuration (P10)
+  live_verify     service active, sockets answer, CLI, CWP panel PHP unchanged (P11)
+  verify          post-install suite against the live installation (P11)
+
+Blocking items
+  D-1                     source of uw-imap-devel (c-client) for the imap extension is undecided (O-04)
+  package:uw-imap-devel   private-decision package has no approved source
+  pin:imap                source pin missing for imap 1.1.2
+  pin:redis               source pin missing for redis 6.3.0
+  pin:imagick             source pin missing for imagick 3.8.1
+  pin:apcu                source pin missing for apcu 5.1.28
+  pin:memcache            source pin missing for memcache 8.2
+  pin:pspell              source pin missing for pspell 1.0.1
+
+Pending decisions (a documented default applies)
+  Q-03                    builder verifies but never enables crb and epel (default)
+  Q-09                    workspace: /var/lib/cwp-php-builder/work (default) or /usr/local/src/cwp-php-builder
+  Q-10                    CWP Security Audit alerts for RPM-owned and builder-owned files, to be measured on the test server
+  Q-01                    memcache stays required; the P08 build decides, an exception must be documented
+  D-2                     PECL memcache 8.2 build and functional test on PHP 8.5.14 (P08)
+  Q-02                    IMAP source: SirLouen/pecl-mail-imap 1.1.2 fork (current) or PECL imap 1.0.3
+  Q-07                    PSpell is part of the milestone profile (default yes)
+  D-4                     bundled PCRE2 symbol export and interposition (P05 inspection)
+  D-6                     options match the 8.5.14 configure script text; P05 confirms with configure --help
+  D-8                     --with-fpm-systemd: generated unit and Type=notify verified in P05
+
+Outstanding observations
+  O-01                    rpm -q of every selected package on a fresh snapshot (V1 covered the toolchain only)
+  O-03                    linker search path and known libpcre2, libssl and libcrypto (D-5)
+  O-04                    repository of each selected package, and any source of uw-imap-devel
+  O-05                    rpm -V libavif libavif-devel on a production server (D-7)
+  O-06                    cwpsvc user and group exist
+  O-07                    CWP panel PHP binary, service and linkage
+  O-12                    CWP Monit template for php-fpm85 and whether Monit is installed
+  O-18                    noexec mounts and free space for the workspace and cache
+  O-10                    compiled-in MySQL socket /var/lib/mysql/mysql.sock exists on target servers
