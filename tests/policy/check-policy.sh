@@ -15,7 +15,9 @@
 #   path reported. A path that resolves outside DIR is a usage error (exit 2).
 #   Equivalent paths are checked once.
 #
-# Output: one line per violation, "path:line:RULE: message", sorted.
+# Output: one line per violation, "path:line:RULE: message", sorted by path
+#   and line number, then by the rest of the line. Distinct findings on the
+#   same line are all kept; only identical lines are collapsed.
 # Exit:   0 no violations, 1 violations found, 2 usage error.
 #
 # Suppression:
@@ -242,7 +244,7 @@ main() {
     out="$(
         for rel in "${rels[@]}"; do
             check_file "${root}" "${rel}"
-        done | LC_ALL=C sort -t: -k1,1 -k2,2n -u
+        done | LC_ALL=C sort -t: -k1,1 -k2,2n -k3 -u
     )"
     if [[ -n "${out}" ]]; then
         printf '%s\n' "${out}"

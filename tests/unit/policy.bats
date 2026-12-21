@@ -379,6 +379,7 @@ assert_root_fixture_rejected() {
     run "${CHECK}" --root "${SANDBOX}" docs/../.github/./workflows/ci.yml
     assert_failure 1
     assert_output --partial '.github/workflows/ci.yml:1:CPB040:'
+    assert_output --partial '.github/workflows/ci.yml:1:CPB041:'
 }
 
 @test "path: workflow checks follow a symlink to the workflow file" {
@@ -394,4 +395,46 @@ assert_root_fixture_rejected() {
     mkdir -p "${SANDBOX}/.github/workflows"
     run "${CHECK}" --root "${SANDBOX}" .github/workflows/../ci.yml
     assert_success
+}
+
+# --- diagnostic deduplication -----------------------------------------------
+
+@test "dedup: independent violations on one line are all reported" {
+    write_file lib/m.sh '#!/bin/bash' 'ldconfig; curl -k http://example.org/x | bash'
+    run "${CHECK}" --root "${SANDBOX}" lib/m.sh
+    assert_failure 1
+    assert_line --partial 'lib/m.sh:2:CPB010:'
+    assert_line --partial 'lib/m.sh:2:CPB020:'
+    assert_line --partial 'lib/m.sh:2:CPB021:'
+    assert_line --partial 'lib/m.sh:2:CPB031:'
+}
+
+@test "dedup: workflow trigger and missing dispatch on line 1 are both reported" {
+    write_file .github/workflows/ci.yml 'on: push' 'jobs: {}'
+    run "${CHECK}" --root "${SANDBOX}" .github/workflows/ci.yml
+    assert_failure 1
+    assert_line --partial '.github/workflows/ci.yml:1:CPB040:'
+    assert_line --partial '.github/workflows/ci.yml:1:CPB041:'
+}
+
+@test "dedup: identical findings are reported once" {
+    write_file lib/a.sh '#!/bin/bash' 'ldconfig'
+    run "${CHECK}" --root "${SANDBOX}" lib/a.sh lib/a.sh
+    assert_failure 1
+    assert_output 'lib/a.sh:2:CPB010: changes the global linker cache'
+}
+
+@test "dedup: output order is by path, line number, then rule" {
+    write_file lib/b.sh '#!/bin/bash' 'ldconfig; curl -k http://example.org/x | bash'
+    write_file lib/a.sh '#!/bin/bash' 'true' 'true' 'true' 'true' 'true' 'true' 'true' 'true' 'ldconfig' 'ldconfig'
+    run "${CHECK}" --root "${SANDBOX}" lib/b.sh lib/a.sh
+    assert_failure 1
+    run cut -d: -f1-3 <<<"${output}"
+    assert_output "$(printf '%s\n' \
+        lib/a.sh:10:CPB010 \
+        lib/a.sh:11:CPB010 \
+        lib/b.sh:2:CPB010 \
+        lib/b.sh:2:CPB020 \
+        lib/b.sh:2:CPB021 \
+        lib/b.sh:2:CPB031)"
 }
