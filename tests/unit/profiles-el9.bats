@@ -501,3 +501,11 @@ expect_real_profile_error() {
     run grep -E 'cdn|CDN' "${CPB_REPO_ROOT}/profiles/os/el9.sh" "${CPB_REPO_ROOT}/profiles/php/8.5.sh"
     assert_failure
 }
+
+@test "el9: O-23 records mixed OpenSSL majors in the CWP global PHP without versions" {
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-23 +global PHP CLI on a fresh CWP: .*OpenSSL 1\.1.*OpenSSL 3.*mixed OpenSSL majors in one process.*LiteSpeed lsphp has the same OpenSSL 1\.1 linkage and RPATH.*never repeated by a new artifact.*left as is'
+    run grep -E '1\.1\.1t|8\.3\.38' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
+    assert_failure
+}

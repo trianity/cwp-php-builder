@@ -1,0 +1,7 @@
+# V1 baseline (O-23): readelf -d of the distribution libcurl the CWP global
+# PHP CLI loads, reduced to the OpenSSL entries that were reported.
+
+Dynamic section at offset 0x0 contains 2 entries:
+  Tag        Type                         Name/Value
+ 0x0000000000000001 (NEEDED)             Shared library: [libssl.so.3]
+ 0x0000000000000001 (NEEDED)             Shared library: [libcrypto.so.3]

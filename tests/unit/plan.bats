@@ -477,7 +477,7 @@ run_with_stubs() {
 @test "plan: live verification protects the CWP panel PHP" {
     run_fixture_plan 8.5.14
     run section 'Verification phases'
-    assert_line '  live_verify     service active, pools, sockets, FastCGI, CLI; CWP panel PHP: both panel FPM services not restarted, mapped libraries, hashes and linker configuration unchanged, panel answers (P11A)'
+    assert_line '  live_verify     service active, pools, sockets, FastCGI, CLI, mapped OpenSSL of the running FPM master and workers, IMAP over TLS; CWP panel PHP: both panel FPM services not restarted, mapped libraries, hashes and linker configuration unchanged, panel answers (P11A)'
 }
 
 @test "plan: the target installation state is classified from evidence, not assumed" {
@@ -492,4 +492,17 @@ run_with_stubs() {
     run_fixture_plan 8.5.14
     run section 'Locations (planned; plan creates nothing)'
     assert_line --regexp '^  filesystems: +inspected by check \(P04\) at the nearest existing parent of a missing path, never assumed: '
+}
+
+@test "plan: pkg-config and OpenSSL linkage rules exclude private /usr/local trees" {
+    run_fixture_plan 8.5.14
+    assert_success
+    run section 'Build environment (planned)'
+    assert_line '  pkg-config:          PKG_CONFIG_PATH and PKG_CONFIG_LIBDIR unset; system directories only; the /usr/local trees, including a private OpenSSL, are never searched'
+    run_fixture_plan 8.5.14
+    run section 'Verification phases'
+    assert_line --regexp '^  stage_verify +.*DT_NEEDED, RPATH and RUNPATH of CLI, FPM and every shared extension.*OpenSSL 3 only \(header and runtime major 3, no 1\.1, no mixed majors, nothing from a private OpenSSL\), cURL SSL backend.*no libpcre or libpcre2'
+    run_fixture_plan 8.5.14
+    run section 'Verification phases'
+    assert_line --regexp '^  live_verify +.*mapped OpenSSL of the running FPM master and workers.*IMAP over TLS'
 }

@@ -1,0 +1,13 @@
+# V1 baseline (O-23): readelf -d of the CWP global PHP CLI (8.3 series) on a
+# fresh EL9 CWP server, reduced to the entries that were reported. The P06
+# linkage check must reject it: OpenSSL 1.1 and an RPATH into a private
+# OpenSSL tree. Lines starting with # are fixture comments.
+
+Dynamic section at offset 0x0 contains 6 entries:
+  Tag        Type                         Name/Value
+ 0x0000000000000001 (NEEDED)             Shared library: [libc-client.so.2007]
+ 0x0000000000000001 (NEEDED)             Shared library: [libssl.so.1.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libcrypto.so.1.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libpcre2-8.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libcurl.so.4]
+ 0x000000000000000f (RPATH)              Library rpath: [/usr/local/opensslso/lib]

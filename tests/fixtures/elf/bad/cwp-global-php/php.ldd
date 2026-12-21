@@ -1,0 +1,12 @@
+# policy-file-allow: CPB011 reproduces the observed resolution through the CWP /usr/local library directory
+# V1 baseline (O-23): ldd of the CWP global PHP CLI, reduced to the reported
+# libraries; load addresses zeroed. Both OpenSSL majors end up in one
+# process, and the legacy libpcre is loaded besides the CWP libpcre2-8.
+	libc-client.so.2007 => /lib64/libc-client.so.2007 (0x0000000000000000)
+	libssl.so.1.1 => /usr/local/opensslso/lib/libssl.so.1.1 (0x0000000000000000)
+	libcrypto.so.1.1 => /usr/local/opensslso/lib/libcrypto.so.1.1 (0x0000000000000000)
+	libpcre2-8.so.0 => /usr/local/lib/libpcre2-8.so.0 (0x0000000000000000)
+	libcurl.so.4 => /lib64/libcurl.so.4 (0x0000000000000000)
+	libpcre.so.1 => /lib64/libpcre.so.1 (0x0000000000000000)
+	libssl.so.3 => /lib64/libssl.so.3 (0x0000000000000000)
+	libcrypto.so.3 => /lib64/libcrypto.so.3 (0x0000000000000000)
