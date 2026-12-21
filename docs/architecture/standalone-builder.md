@@ -173,6 +173,7 @@ Activation, live verification, integration and retention are steps of the activa
 
 - `configure`, `make` and extension builds run under `env -i` with an explicit allow-list (`PATH=/usr/bin:/usr/sbin`, `HOME`, `LANG=C.UTF-8`, `TMPDIR=<work>/tmp`) and explicit `CFLAGS="-O2 -g0"`, `LDFLAGS` empty unless a profile sets it (fixes F-06).
 - No `--with-external-pcre`; PCRE2 JIT on (F-01, F-16).
+- `env -i` is necessary but not sufficient (O-25): GCC and the linker keep built-in search paths (`/usr/local/include` before `/usr/include`, plus the linker configuration), so a header, a link input and a runtime library can come from three different builds with one SONAME while the build and the binary still succeed. Dependency selection is therefore **verified**, not assumed (section 5.5).
 - No pre-run or post-run CWP hooks are executed; their useful logic is re-expressed as extension profiles (F-02, F-09).
 - No write outside `work/`, `cache/`, the candidate directory and the listed integration files. This is enforced by tests (AC-14, AC-15).
 
@@ -203,6 +204,25 @@ The FastCGI interruption is the time from the graceful stop to the first success
 | Unit file | Generated from the PHP source template, then a drop-in under `php-fpm85.service.d/` for builder-specific settings | same |
 
 The open question of whether CWP's UI edits `php.ini` (O-13) can change the first row to a three-way merge later.
+
+### 5.5 Four-phase dependency provenance
+
+For each relevant native dependency (OpenSSL, libcurl, libxml2, ICU, libzip, libsodium, libargon2, oniguruma, libpq, c-client, the image libraries, and PCRE2 where a system library pulls it in), the profiles and the requirements contract establish the expected provider package, installation root (include and library directories), and accepted version or compatibility range. The builder records and compares four phases:
+
+| Phase | Evidence | Milestone |
+| --- | --- | --- |
+| 1 Metadata | `pkg-config --modversion`, `--cflags`, `--libs`, the `.pc` file path and its owning package; never trusted alone | P04 discovery, P05 enforcement |
+| 2 Compiler header | the header the compiler actually used (`gcc -H` or the dependency files of the build) and its version macros; the compiler's built-in include search order (`gcc -E -Wp,-v`) | P04 discovery, P05 enforcement |
+| 3 Link input | the library the linker actually used (`-Wl,--trace` or the link map), its canonical path, version and owning package; the linker's built-in search paths | P05 |
+| 4 Runtime library | the library the loader resolves for the staged binary and each extension (`LD_DEBUG=libs`, `ldd`), and `/proc/<pid>/maps` of the running candidate; canonical path, version, owning package, and a functional check of the capability | P06 stage, P11A before and after activation |
+
+- Comparisons use canonical paths (`realpath`) and exact directories, never file names, SONAMEs or path prefixes alone: `/usr/local/include` is under `/usr`.
+- A mismatch between phases is a candidate violation even when compilation and execution succeed. When provenance or compatibility cannot be established, the run fails closed.
+- Host contamination that the candidate does not use (a shadowing copy in `/usr/local`) is a **host warning**, reported separately from candidate violations.
+- Controlled isolation is evaluated in P05: explicit, validated compiler and linker search paths for the approved dependency inputs, or an isolated build root (container or chroot with only approved packages). `-I/usr/include` is never added blindly, because it does not override GCC's built-in order for system directories.
+- The builder never changes host-wide compiler or linker configuration and never deletes, renames or replaces host headers, libraries or symbolic links.
+- PCRE2: PHP's own implementation is proven bundled (`PCRE_VERSION` equals the bundled version, no `NEEDED libpcre2-8` in `php` and `php-fpm`, JIT works). A `libpcre2` or legacy `libpcre` pulled in by a system library (for example `libselinux`) is reported with its provider and is not a violation by itself.
+- Synthetic fixtures in `tests/fixtures/deps` (contaminated: versions A, B, B, C across the phases with one SONAME; clean control with a host-only shadow copy) define the expected verdicts for the checker.
 
 ## 6. Cross-cutting concerns
 
@@ -504,7 +524,7 @@ Operator-reported vendor behaviour (from a CWP newsletter, not verified): CWP in
 
 ## 23. Dynamic linkage of new artifacts
 
-Evidence (V1, confirmed, O-23 and O-24): the CWP-supplied global PHP CLI and LiteSpeed `lsphp` link a private OpenSSL 1.1 through an RPATH into `/usr/local/opensslso` while the system `libcurl` and `libc-client` they load need OpenSSL 3, so both majors share one process; that tree belongs to the protected RPM `cwp-php-libs` (dependency strategy §10.1).
+Evidence (V1, confirmed, O-23 and O-24): the CWP-supplied global PHP CLI and LiteSpeed `lsphp` link a private OpenSSL 1.1 through an RPATH into `/usr/local/opensslso` while the system `libcurl` and `libc-client` they load need OpenSSL 3, so both majors share one process; that tree belongs to the protected RPM `cwp-php-libs` (dependency strategy §10.2).
 
 For every artifact this builder produces, now the 8.5 CLI, FPM and shared extensions and later the CGI and LSAPI binaries of section 24, the stage tests (P06) and the live verification (P11A) inspect `DT_NEEDED`, `DT_RPATH` and `DT_RUNPATH` and the transitive closure, and reject OpenSSL 1.1, mixed OpenSSL majors, references to `/usr/local/opensslso` and unapproved RPATH or RUNPATH entries (AC-60). The build environment clears `PKG_CONFIG_PATH`, `PKG_CONFIG_LIBDIR` and every inherited compiler and linker variable (section 5.1). These rules apply to new artifacts only: unrelated vendor installations are preserved as they are, and the builder never patches an RPATH, creates a SONAME symlink or replaces a CWP-provided library.
 

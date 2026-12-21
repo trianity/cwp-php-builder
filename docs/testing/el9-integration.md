@@ -39,7 +39,7 @@ flowchart TD
 
 | Scenario | Start | Steps | Criteria |
 | --- | --- | --- | --- |
-| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions. Answered in V1: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21, O-22, O-23, O-24. Outstanding: O-10, O-15 | input to P03 |
+| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions. Answered in V1: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21, O-22, O-23, O-24 (O-25 from a production host). Outstanding: O-10, O-15 | input to P03 |
 | T1 Clean install | fresh 03 | baseline → `./build.sh check 8.5.14` → `./build.sh install 8.5.14` → after-capture → functional tests → CWP UI checklist | AC-01…AC-25, AC-27…AC-29, AC-35, AC-36 |
 | T2 Repeat | after T1 | `./build.sh install 8.5.14` again → after-capture | AC-30 |
 | T3 Takeover | fresh 03 + CWP selector build of php-fpm85 via the CWP UI (the old "step 1") | create a test account on 8.5, record pools, then run the builder | AC-26, AC-14 (shows what the legacy build changed vs. what the builder changes) |
@@ -189,6 +189,18 @@ Independent L3 fixture trees, one per state; VPS variants on disposable clones.
 | Pre-existing modified RPM-owned file | fake `rpm -V` reports a `cwp-php-libs` file as modified before the run | reported as pre-existing; the run passes if nothing else changed |
 | Concurrent vendor RPM update during the build | fake `cwp-php-libs` version changes between `build` start and end | the artifact fingerprint records it; `activate` revalidates |
 | Concurrent vendor RPM update before activation | version or file hashes differ from the build fingerprint | drift: linkage revalidated, or exit 10 |
+
+### 5.7 Four-phase dependency provenance (AC-62, P04-P06, P11A)
+
+| Scenario | Setup | Expected |
+| --- | --- | --- |
+| **Synthetic contaminated** (O-25) | `tests/fixtures/deps/contaminated`: pkg-config B, header A from `/usr/local/include`, link B from `/usr/lib64`, runtime C from the `/usr/local` library directory, one SONAME, build and run succeed | candidate violation naming each disagreeing phase |
+| Clean control | `tests/fixtures/deps/clean`: all phases B from the distribution; a shadow copy exists only on the host | host warning only |
+| Missing provenance | a phase cannot be recorded (no owner, unreadable `.pc`) | fail closed |
+| Prefix trap | header under `/usr/local/include`, expected `/usr/include` | violation (exact canonical directory, not prefix) |
+| Transitive system PCRE2 | `libselinux` pulls in the distribution `libpcre2-8` | reported with its provider; not a violation; PHP's PCRE2 still proven bundled |
+| Contaminated disposable host | L5: a disposable VPS with a planted `/usr/local/include/pcre2.h` and a newer `/usr/local` `libpcre2-8` | the build either selects the approved inputs and passes every phase, or stops with the violation; host files untouched |
+| Activation recheck | dependency evidence recorded at build time differs before activation | drift (AC-54): revalidate or exit 10 |
 
 ## 6. Order of first VPS sessions
 
