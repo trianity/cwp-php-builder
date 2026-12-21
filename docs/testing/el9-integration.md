@@ -39,7 +39,7 @@ flowchart TD
 
 | Scenario | Start | Steps | Criteria |
 | --- | --- | --- | --- |
-| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions. Answered in V1: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21, O-22, O-23, O-24 (O-25 from a production host). Outstanding: O-10, O-15 | input to P03 |
+| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions. Answered in V1: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-10, O-21, O-22, O-23, O-24 (O-25, O-26 from a production host). Outstanding: O-15 | input to P03 |
 | T1 Clean install | fresh 03 | baseline → `./build.sh check 8.5.14` → `./build.sh install 8.5.14` → after-capture → functional tests → CWP UI checklist | AC-01…AC-25, AC-27…AC-29, AC-35, AC-36 |
 | T2 Repeat | after T1 | `./build.sh install 8.5.14` again → after-capture | AC-30 |
 | T3 Takeover | fresh 03 + CWP selector build of php-fpm85 via the CWP UI (the old "step 1") | create a test account on 8.5, record pools, then run the builder | AC-26, AC-14 (shows what the legacy build changed vs. what the builder changes) |
@@ -165,7 +165,7 @@ Independent L3 fixture trees, one per state; VPS variants on disposable clones.
 
 | Scenario | Setup | Expected |
 | --- | --- | --- |
-| **V1 fresh baseline** (O-22) | `/opt/alt` absent; panel PHP, CWP configuration and global `php.ini`, `php.d`, `php.d.prebuild` present; no global PHP binary | `FRESH_INSTALL`; first installation succeeds; pre-existing files byte-identical |
+| **V1 fresh baseline** (O-22) | `/opt/alt` absent; a global PHP 8.3 in the `/usr/local` bin directory (`php`, `php-cgi`, `phpdbg`, `lsphp`, `phpize`, `php-config`) with `/usr/bin/php` linking to it; its configuration under `/usr/local/php` (`php.ini`, `php.d`, `php.d.prebuild`) without a `bin` directory; panel PHP and CWP configuration present | `FRESH_INSTALL` for the target; the global PHP is discovered as an unrelated installation and left untouched; extensions never use the global `phpize`; pre-existing files byte-identical |
 | Configuration only | target configuration files without binaries or unit | `CONFIG_ONLY`; configuration preserved |
 | Interrupted install | candidate present, live tree absent, journal open | `PARTIAL_INSTALL`; `recover` required |
 | Inconsistent | unit present, binaries absent; or a manifest whose hashes do not match | `INCONSISTENT`; exit 10 |
@@ -202,11 +202,37 @@ Independent L3 fixture trees, one per state; VPS variants on disposable clones.
 | Contaminated disposable host | L5: a disposable VPS with a planted `/usr/local/include/pcre2.h` and a newer `/usr/local` `libpcre2-8` | the build either selects the approved inputs and passes every phase, or stops with the violation; host files untouched |
 | Activation recheck | dependency evidence recorded at build time differs before activation | drift (AC-54): revalidate or exit 10 |
 
+### 5.8 PCRE2 contamination and recovery matrix (AC-63, AC-64)
+
+Permanent regression scenarios from F-20. Synthetic fixtures and isolated temporary build environments are used wherever possible; contamination is never reproduced by changing the host-wide library configuration of a production server. Every scenario must give its verdict even when the probe compiles, links and exits 0.
+
+| | Scenario | Fixture or environment | Expected | First milestone |
+| --- | --- | --- | --- | --- |
+| A | Clean distribution environment | L4 AlmaLinux 9 container, no CWP | all phases agree; pass (positive control) | P05, P06 |
+| B | Clean CWP with vendor PCRE2 exposed by the global linker configuration | V1 snapshot 03 (`rpm -V` clean) | candidate passes; the vendor copy reported as an unrelated vendor dependency | P04, P06 |
+| C | Source-installed header shadowing the distribution header | synthetic tree in a temporary build root | the header phase disagrees; violation | P05 |
+| D | Metadata B, header A, link B, runtime C | `tests/fixtures/deps/contaminated` | violation naming every phase | P04 (model), P05–P06 |
+| E | One SONAME across several compatible builds | `contaminated`, `clean` | decided by canonical path and version, never by SONAME | P06 |
+| F | Compilation succeeds with an unexpected header | synthetic | violation despite success | P05 |
+| G | Linking succeeds with an unintended provider | synthetic link trace | violation despite success | P05 |
+| H | Execution succeeds with an unexpected runtime library | synthetic loader trace | violation despite success | P06 |
+| I | PCRE2 without the required JIT | `tests/fixtures/deps/no-jit` | violation | P06 |
+| J | Pre-existing modified RPM-owned symlinks | `tests/fixtures/deps/rpm-verify` | reported as pre-existing; not attributed to the run; never repaired | P04, P11A |
+| K | Vendor library update between build and activation | fixture fingerprints | drift; revalidate or exit 10 | P11A |
+| L | Vendor library update during the build | fixture `rpm` that changes mid-run | build fingerprint inconsistent; the artifact is not accepted without revalidation | P05, P11A |
+| M | Pre-existing broken PHP installation | fixture PHP that fails `-v` | classified (`INCONSISTENT` or broken `EXISTING_*`); never promoted to last known good | P04, P11A |
+| N | Failed activation with a last known-good installation | L3 fake prefix | rollback to the last known-good build, verified | P11A |
+| O | Failed activation without a last known-good installation | L3 fake prefix, first installation | original absence restored; explicit incomplete-recovery report, never a success claim | P11A |
+| P | Legitimate transitive system PCRE2, PHP using bundled PCRE2 | `tests/fixtures/deps/transitive` | reported with its provider; pass | P06 |
+| Q | Unrelated Apache or FPM configuration failure | `tests/fixtures/deps/misclassification` | not classified as a PCRE2 failure | P06, P11A |
+
+P12 runs the complete matrix, verifies that a clean host is preserved, and checks that each failure diagnostic is reproducible.
+
 ## 6. Order of first VPS sessions
 
 | Session | Restore | Purpose | Prerequisite prompt |
 | --- | --- | --- | --- |
-| V1 | 03 | T0 baseline answers (done: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21, O-22, O-23, O-24; next: O-10, O-15) | none |
+| V1 | 03 | T0 baseline answers (done: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-10, O-21, O-22, O-23, O-24; next: O-15) | none |
 | V2 | 03 | `plan` and `check` only (read-only phases) | P04 |
 | V3 | 03 | `build` only: staging + stage tests, no activation | P08 |
 | V4 | 03 | T1 full install | P11A |

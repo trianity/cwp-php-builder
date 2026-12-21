@@ -21,6 +21,7 @@ Every statement in this document set is tagged with one of these classes.
 | **[X]** | External documentation finding (php.net, PECL, PHP RFCs). |
 | **[A]** | Reasoned assumption. Must be confirmed before it is relied upon. |
 | **[U]** | Unverified runtime behaviour. Needs observation on a server or an integration test. |
+| **[O]** | Operator-supplied observation from the disposable EL9 CWP test server or an anonymized production server (V1 evidence, `profiles/os/el9.sh` open items). |
 
 ## 2. Method
 
@@ -176,7 +177,7 @@ Severity: **Critical** = can break production PHP or the CWP panel; **High** = b
 - History log proves it ran: `history:sh/el9/php85-build.log:42` (`bash php85_pre.conf`), `:229` (`Install prefix : /usr/local`), `:242` (**`Enable JIT compiling support : no`**), `:326-328` (`/usr/local/lib/libpcre2-8.so.0` installed).
 - Immediately afterwards the existing PHP 8.5 failed: `history:sh/el9/php85-build.log:412` `PHP Fatal error: Unable to start pcre module`. This is the production incident.
 - The repo copy now passes `--enable-jit`, but the history copy did not. The file was changed between runs (operator edit or CWP update). **This alone shows that a hook's content cannot be trusted to stay stable.**
-- `/etc/ld.so.conf.d/` on EL9 does not list `/usr/local/lib` by default [A]; on the affected server it evidently does, or `LD_LIBRARY_PATH` is set, because the linker picked `/usr/local/lib` [U]. Observation O-03.
+- `/etc/ld.so.conf.d/` on EL9 does not list `/usr/local/lib` by default [A]; on the affected server it evidently does, or `LD_LIBRARY_PATH` is set, because the linker picked `/usr/local/lib` [U]. Observation O-03. *Superseded in part by F-20:* a fresh CWP installation already puts the `/usr/local` library directories on the linker path through `cwp-php-libs` [O].
 
 ### F-02 — The 8.5 builder's pre-conf filter can silently drop every pre-script (High) [R][H]
 
@@ -280,6 +281,48 @@ PHP version and major (`builders/*:10-11`, every hook `PHPFPM=/opt/alt/php-fpm8x
 ### F-19 — Misleading phase names (Low) [R]
 
 `imap-setup.sh` in `pre_run/` can only work post-install; `sodium.sh` in `pre_run/` does a post-install check; `mbstring.sh` in `external_modules/` rebuilds a core extension. Directory names do not describe the correct execution phase.
+
+### F-20 — PCRE2 dependency contamination across build phases (High) [O]
+
+Confirmed dependency contamination. Affected: compiler dependency resolution, native library selection, dynamic linker resolution, PHP startup reliability, availability of the CWP panel, the application PHP-FPM and CLI workers, upgrade and rollback reliability, and vendor package integrity. The exact historical sequence that installed every conflicting library is not established, and no builder is held responsible for it. This finding consolidates the earlier incremental observations O-03, O-07, O-20, O-24, O-25 and O-26.
+
+**Clean CWP baseline** (disposable AlmaLinux 9 server, CWP installed, application PHP selector never run):
+
+- The RPM `cwp-php-libs` owns `/etc/ld.so.conf.d/cwp-php-libs.conf` (listing the `/usr/local` `lib` and `lib64` directories), `libpcre2-8.so`, `.so.0` and `.so.0.14.0` and `libpcre2-posix.so`, `.so.3` and `.so.3.0.6` in the `/usr/local` library directory, `libavif.so.15` in the `/usr/local` `lib64` directory, and the private OpenSSL 1.1 tree `/usr/local/opensslso` with its development files and pkg-config metadata.
+- The linker cache lists `libpcre2-8.so.0` in both the `/usr/local` library directory and `/lib64`. Even a fresh CWP exposes vendor libraries globally.
+- `rpm -V cwp-php-libs` reports no differences. This is the vendor baseline the builder must coexist with, unchanged.
+- The panel PHP (two FPM services, one executable under the legacy `php71` directory, PHP 8.3) is built with `--with-external-pcre --disable-rpath`; its running masters map the vendor `libpcre2-8.so.0.14.0` (PCRE2 10.45, JIT on) and OpenSSL 3 from `/usr/lib64`. The panel therefore depends at run time on the vendor PCRE2. Prefix, version, library version and PIDs are discovered, never hard-coded.
+
+**Production incident environment** (anonymized EL9 server with historical installations from the CWP vendor builder, a third-party builder and an operator-maintained builder):
+
+- PHP failed at startup with `Unable to start pcre module`, affecting the panel and the application PHP. The operator restored service by correcting a symbolic link manually, so the current state includes that intervention and is not the original failure state.
+- `rpm -V cwp-php-libs` reports changed link targets (`....L....`) for `libpcre2-8.so`, `libpcre2-posix.so` and `libpcre2-posix.so.3`: they point at `libpcre2-8.so.0.10.4`, `libpcre2-posix.so.3.0.1` and `libpcre2-posix.so.3.0.7` instead of the vendor files `libpcre2-8.so.0.14.0` and `libpcre2-posix.so.3.0.6`, while `libpcre2-8.so.0` still points at the vendor file. Static archives and libtool files that the vendor package does not ship were added. Development and runtime links do not identify the same generation.
+- Four PCRE2 generations are evidenced: 10.39 (a source tree and headers under `/usr/local`), 10.40 (distribution), 10.45 (vendor), and 10.47 (a historical `libpcre2-8.so.0.15.0` recorded by the vendor repair log, together with three failing consumers: the application PHP-FPM 8.5 CLI and FPM and the panel PHP CLI). The JIT capability of the 10.47 library was not reproduced. The immediate cause of the incident is not established.
+
+**Cross-phase experiment** (minimal PCRE2 C program under `env -i PATH=/usr/bin:/usr/sbin LANG=C` and `bash --noprofile --norc`):
+
+| Phase | Evidence | Selected |
+| --- | --- | --- |
+| Metadata | `pkg-config --modversion libpcre2-8`, `pcfiledir` `/usr/lib64/pkgconfig`, flags `-lpcre2-8` | 10.40 |
+| Compiler header | GCC header tracing: `/usr/local/include/pcre2.h` although `/usr/include/pcre2.h` (10.40) exists | 10.39 |
+| Link input | `-Wl,-t` and canonical paths: `/usr/lib64/libpcre2-8.so.0.11.0`, owned by the distribution `pcre2` | 10.40 |
+| Runtime | loader: `libpcre2-8.so.0` from the `/usr/local` library directory; `pcre2_config()` | 10.45, JIT on |
+
+Compilation, linking and execution all succeeded; the environment is still inconsistent. Environment sanitization does not remove GCC's built-in include order or the linker configuration. This is a permanent regression scenario.
+
+**Vendor repair script** (`fix_local_pcre2` in the CWP panel resources; reviewed from the operator-supplied source, not copied, not executed). It acknowledges PCRE2 shadowing, JIT-related PHP startup failures and vendor-distribution version conflicts, and has useful mechanisms: consumer discovery, health snapshots before the operation, PHP, Apache and PHP-FPM checks, backups, regression detection with conditional rollback, refusal to downgrade, and logging. Its limitations, which this builder must not repeat:
+
+1. It can rebuild and install PCRE2 globally in place (`configure --enable-jit`, `make install`, `ldconfig`), changing shared host state.
+2. Backup and restore cover the `libpcre2-8` shared objects only, not headers, the POSIX library, static archives, libtool and pkg-config metadata, or utilities.
+3. Isolation is limited to unsetting `LD_LIBRARY_PATH`; compiler built-in search paths, inherited compiler settings and other runtime overrides remain.
+4. Its fixed discovery patterns miss consumers such as the actual panel FPM executable and `lsphp`.
+5. A configuration error in FPM or Apache can count as a broken consumer without evidence that PCRE2 caused it.
+6. A successful `preg_match()` with JIT requested does not prove that JIT compilation happened.
+7. Source integrity is not checked against pinned digests.
+8. When every tested consumer works, it can exit without correcting inconsistent headers, linker inputs or metadata.
+9. Restoring the pre-operation state can restore an environment that was already broken.
+
+**Consequence:** decisions D-PCRE-01 to D-PCRE-05 ([standalone-builder.md §5.5](standalone-builder.md#55-four-phase-dependency-provenance)), recovery states (§13.4), AC-62 to AC-65, and the regression matrix in [el9-integration.md §5.8](../testing/el9-integration.md#58-pcre2-contamination-and-recovery-matrix-ac-63-ac-64).
 
 ## 6. Cross-cutting checklist
 

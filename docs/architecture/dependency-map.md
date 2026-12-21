@@ -157,10 +157,11 @@ Ordering constraints with their evidence:
 
 ```mermaid
 flowchart LR
-    subgraph Today
-      PHPa["php / php-fpm<br/>--with-external-pcre"] -->|DT_NEEDED libpcre2-8.so.0| LDa{ld.so search}
-      LDa -->|/usr/local/lib first| BAD[10.47 no JIT]
+    subgraph Today["Today (CWP panel and global PHP, F-20)"]
+      PHPa["php / php-fpm<br/>external PCRE2"] -->|DT_NEEDED libpcre2-8.so.0| LDa{ld.so search}
+      LDa -->|cwp-php-libs.conf: /usr/local first| VEN[vendor 10.45 JIT]
       LDa -->|/usr/lib64| SYS[10.40 system]
+      LDa -.->|production: replaced links| OLD[10.39 / 10.47 generations]
     end
     subgraph Target
       PHPb[php / php-fpm<br/>bundled PCRE2 JIT] -. no direct NEEDED .-> NONE[no libpcre2 DT_NEEDED]
@@ -170,7 +171,7 @@ flowchart LR
 ```
 
 - With bundled PCRE2, PHP no longer has a direct `DT_NEEDED` on `libpcre2-8.so.0`, so the "Unable to start pcre module" failure mode disappears **for ext/pcre** [A].
-- **Transitive dependency remains.** On EL9 `libselinux` links `libpcre2-8`, and `libselinux` is a dependency of `krb5-libs`, which `libcurl`, IMAP and OpenSSL users pull in [A]. A rogue `/usr/local/lib/libpcre2-8.so.0` could therefore still be loaded into the PHP process and into the CWP panel PHP. Test AC-14 must list every resolved library with `ldd` and `LD_DEBUG=libs` and assert none resolves under `/usr/local` [U].
+- **Transitive dependency remains.** On EL9 `libselinux` links `libpcre2-8`, and `libselinux` is a dependency of `krb5-libs`, which `libcurl`, IMAP and OpenSSL users pull in [A]. Because `cwp-php-libs` puts the `/usr/local` library directory on the global linker path (O-24), that transitive `libpcre2-8.so.0` can resolve to the vendor copy inside the new PHP process. This is a legitimate system dependency, not PHP using an external PCRE2 (D-PCRE-01): it is recorded with its provider and canonical path and classified under D-PCRE-05 (an unrelated vendor dependency on a clean CWP host, a host inconsistency where the links were changed), while PHP's own PCRE2 must be proven bundled. AC-14 lists every resolved library with `ldd` and `LD_DEBUG=libs` and reports each one resolved under `/usr/local` with the library that pulls it in [U].
 - **Symbol interposition.** If the bundled PCRE2 exports the same `pcre2_*_8` symbols as the system library, the two copies can interpose in one process [U]. P05 must inspect `nm -D --defined-only php | grep -c pcre2_` and the PHP build's symbol visibility. If symbols are exported, the regression test must load an extension that transitively links system PCRE2 (e.g. via `libselinux`) and exercise `preg_match` with JIT.
 
 ### 7.2 Suitability of `/opt/php-build-deps/`
@@ -188,7 +189,7 @@ flowchart LR
 
 ### 7.3 Build environment hygiene
 
-The builder must run `configure`, `make` and every extension build with a **controlled environment** (`env -i` plus an allow-list: `PATH=/usr/bin:/usr/sbin`, `HOME`, `LANG=C.UTF-8`, `MAKEFLAGS`, and explicitly set `CFLAGS`/`LDFLAGS`), so that values from `/root/.bashrc`, a previous run or CWP scripts cannot leak in (F-06). `/usr/local/bin` must not be on the build `PATH`, so that a stray `pcre2-config` or `pkg-config` there is never picked up [A].
+The builder must run `configure`, `make` and every extension build with a **controlled environment** (`env -i` plus an allow-list: `PATH=/usr/bin:/usr/sbin`, `HOME`, `LANG=C.UTF-8`, `MAKEFLAGS`, and explicitly set `CFLAGS`/`LDFLAGS`), so that values from `/root/.bashrc`, a previous run or CWP scripts cannot leak in (F-06). `/usr/local/bin` must not be on the build `PATH`, so that a stray `pcre2-config` or `pkg-config` there is never picked up [A]. Hygiene of the environment is not isolation: GCC's built-in include order and the linker configuration remain (F-20, O-25); dependency selection is verified in four phases (architecture §5.5, D-PCRE-03, D-PCRE-04).
 
 ## 8. Unresolved dependency questions
 
@@ -204,3 +205,4 @@ The builder must run `configure`, `make` and every extension build with a **cont
 | D-7 | Is the CRB/EPEL `libavif` version the one pkg-config reports on production servers? | O-05 |
 | D-8 | Does `--with-fpm-systemd` produce the expected unit with `Type=notify`? | P05 |
 | D-9 | Does configure find libpq through pkg-config, and not through its `pg_config` fallback that searches `/usr/local`? | P05 `config.log`; AC-39; O-19 |
+| D-11 | Which build isolation mechanism controls headers, pkg-config providers, configure detection, link and runtime resolution (D-PCRE-03)? | P05 evaluation: controlled build root, verified compiler search paths, isolated EL9 build environment, provider allowlists; a mandatory container needs a separate decision |

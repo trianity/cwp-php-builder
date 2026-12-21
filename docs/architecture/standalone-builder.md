@@ -181,6 +181,8 @@ Activation, live verification, integration and retention are steps of the activa
 
 The staged `phpize` and `php-config` contain the final prefix. `ext.sh` creates a relocated copy of both in `work/<id>/toolchain/` with `prefix`, `includedir` and `extension_dir` rewritten to the staging root, builds with `phpize && ./configure --with-php-config=<relocated> && make`, then runs the **staged** CLI with `-n -d extension_dir=<staged> -d extension=<name>` and the profile's functional test before `make install INSTALL_ROOT=<stage>`. This is the only non-obvious technique in the design; it gets its own unit tests with a fixture `phpize` and an integration test (roadmap P07).
 
+`phpize` and `php-config` are always invoked by absolute path from the staged target. A fresh CWP has a global `phpize` and `php-config` for its 8.3 PHP in the `/usr/local` bin directory, on the default `PATH` (O-22); an unqualified `phpize` would build an extension against the wrong PHP API. Each extension is then subject to the same four-phase dependency checks as PHP itself (section 5.5; P07–P08).
+
 ### 5.3 Activation by directory swap
 
 1. Assemble `usr.new-<id>` from the staged tree on the same filesystem as `usr`.
@@ -222,7 +224,31 @@ For each relevant native dependency (OpenSSL, libcurl, libxml2, ICU, libzip, lib
 - Controlled isolation is evaluated in P05: explicit, validated compiler and linker search paths for the approved dependency inputs, or an isolated build root (container or chroot with only approved packages). `-I/usr/include` is never added blindly, because it does not override GCC's built-in order for system directories.
 - The builder never changes host-wide compiler or linker configuration and never deletes, renames or replaces host headers, libraries or symbolic links.
 - PCRE2: PHP's own implementation is proven bundled (`PCRE_VERSION` equals the bundled version, no `NEEDED libpcre2-8` in `php` and `php-fpm`, JIT works). A `libpcre2` or legacy `libpcre` pulled in by a system library (for example `libselinux`) is reported with its provider and is not a violation by itself.
-- Synthetic fixtures in `tests/fixtures/deps` (contaminated: versions A, B, B, C across the phases with one SONAME; clean control with a host-only shadow copy) define the expected verdicts for the checker.
+- Synthetic fixtures in `tests/fixtures/deps` define the expected verdicts for the checker: contaminated (versions A, B, B, C across the phases with one SONAME), a clean control with a host-only shadow copy, missing JIT, pre-existing modified RPM symlinks, a transitive system PCRE2, and an FPM configuration error that is not a PCRE2 failure.
+
+**Approved decisions** (operator, consolidated finding F-20):
+
+| ID | Decision |
+| --- | --- |
+| D-PCRE-01 | Bundled PCRE2. Every new PHP 8.5 target uses PHP's bundled PCRE2 with JIT; external PCRE2 selection for the PCRE extension is rejected; the build configuration and the runtime characteristics prove it. A `libpcre2` in an unrelated dependency is classified separately and never read as PHP using an external PCRE2. |
+| D-PCRE-02 | Protected host state. The builder never modifies vendor or system PCRE2 installations, the global linker configuration, vendor library symlinks, unrelated development headers, vendor RPM-owned shared libraries or the CWP panel PHP, never repairs pre-existing vendor dependency conflicts, and never executes CWP repair or build hooks. |
+| D-PCRE-03 | Isolation. Environment sanitization is mandatory but not sufficient. A reproducible isolation strategy controls header search paths including built-in include directories, pkg-config providers, link-time search paths, configure feature detection and runtime resolution. Candidates evaluated in P05: controlled build roots, isolated dependency environments, verified compiler search paths, an isolated EL9 build environment, explicit provider allowlists. A mandatory container dependency needs its own architecture decision (D-11). |
+| D-PCRE-04 | Four-phase verification of every relevant native dependency (table above), with dependency-specific compatibility rules: compatible provenance and capabilities, not universal patch-version equality. |
+| D-PCRE-05 | Candidate-specific enforcement. A contaminated host does not by itself block an otherwise isolated build. Findings are classified as host inconsistency, unrelated vendor dependency, unexpected candidate dependency, unverified required dependency, or confirmed candidate incompatibility. Host findings are reported; a candidate is blocked when its required isolation, provenance or compatibility cannot be established. |
+
+The same assurance applies to every native dependency, each with rules that fit its interface:
+
+| Dependency | Specific checks beyond the four phases |
+| --- | --- |
+| OpenSSL (`libssl`, `libcrypto`) | one major (3) in the closure; header and library majors equal; no `/usr/local/opensslso` (AC-60) |
+| libcurl | distribution provider; its SSL backend is OpenSSL 3 |
+| libzip, libavif, libsodium, libargon2, oniguruma, libtidy | distribution or approved-repository provider, never the vendor `/usr/local` copies (for example the vendor `libavif.so.15`); extension feature check |
+| libpq | client library only; `pg_config` and pkg-config agree (D-9) |
+| ICU | header and library versions equal (ICU symbols are versioned) |
+| ImageMagick | `Imagick::getVersion()` major equals the installed library |
+| IMAP c-client and Kerberos | `libc-client` matching `uw-imap-devel` (D-1); OpenSSL 3 and GSSAPI from the distribution; IMAP over TLS |
+
+`pkg-config` output, a successful compilation and a successful startup are each insufficient on their own.
 
 ## 6. Cross-cutting concerns
 
@@ -405,6 +431,22 @@ Each recovery operation is idempotent: a rename is attempted only if its source 
 - A rollback verifies the restored installation (pools, sockets, FastCGI, CLI) and restores the application services that were active before.
 - Outcomes are distinct in the exit code and the report: build failure (3), activation failure with successful rollback or abort (4), rollback failure (5), application recovery failure (9), manual intervention required (10).
 
+### 13.4 Pre-operation state and last known good
+
+Two independent states are recorded (F-20: restoring the pre-operation state can restore a broken environment):
+
+- **PRE_OPERATION_STATE**: what the environment looked like immediately before an operation, including pre-existing integrity differences (`rpm -V`), protected vendor package versions and hashes, and the dependency evidence of the live installation. It is evidence, not a quality claim.
+- **LAST_KNOWN_GOOD**: a build id that was validated and successfully activated, with its retained verification evidence.
+
+Rules:
+
+- A pre-operation state is never promoted to last known good automatically, also not when it is the only installation present.
+- Validated artifacts are identified by immutable build ids, and their verification evidence is retained with the last known-good installation.
+- Changes made during build and activation are detected against the pre-operation state; unattended vendor updates are detected as drift (section 17), and dependency identity is revalidated before activation.
+- Stale vendor state is never restored.
+- A rollback is verified. Restoring a previous installation that was already broken is reported as restoration of the pre-operation state, not as successful service recovery; an activation without a last known-good installation that fails ends with an explicit incomplete-recovery report (exit 5 or 10), never a success claim.
+- Failed candidates are preserved for diagnosis.
+
 ## 14. Independent build and activation
 
 - `build` ends with an **artifact**: the candidate tree `usr.new-<build-id>` plus `builds/<build-id>/manifest`. The manifest records the PHP version and archive sha256, the resolved plan hash, the profile file hashes, extension pins, configure arguments, builder commit, OS release, the hash of every file in the candidate, and the **configuration identity**: the hashes of the live configuration files and user pools the candidate preserved.
@@ -490,7 +532,7 @@ Evidence (V1, confirmed, O-21): `csf.pignore` on the test server lists the panel
 
 ## 21. Target installation state and first installation
 
-Evidence (V1, confirmed, O-22): on a fresh CWP installation before any PHP selector run, `/opt/alt` does not exist; the panel PHP tree, the CWP configuration directory and the global PHP configuration directories (`php.ini`, `php.d`, `php.d.prebuild`) exist, while no global PHP binary does. Configuration can exist without a runtime, so directory existence never establishes installation state.
+Evidence (V1, confirmed, O-22, corrected): on a fresh CWP installation before any PHP selector run, `/opt/alt` does not exist. A global PHP (8.3 series) is present: `/usr/local/bin/php`, with `/usr/bin/php` a symbolic link to it, and `php-cgi`, `phpdbg`, `lsphp`, `phpize` and `php-config` in the same directory. Its configuration (`php.ini`, `php.d`, `php.d.prebuild`) lives under `/usr/local/php`, a different prefix, which has no `bin` directory. The panel PHP tree and the CWP configuration directory exist. Executable and configuration prefixes are independent, so neither the existence nor the absence of a directory establishes installation state; installations are discovered from executables, their own `-v` and `-i` output and their configuration paths.
 
 `check` (P04) classifies the target from evidence: the binaries and their `-v` output, the service unit and its state, sockets, the builder manifest, and package ownership:
 
@@ -513,7 +555,7 @@ Evidence (V1, confirmed, O-22): on a fresh CWP installation before any PHP selec
 
 ## 22. Inherited configuration and vendor builds
 
-Operator-reported vendor behaviour (from a CWP newsletter, not verified): CWP installs PHP either from precompiled builds on its CDN or by local compilation when extra features such as Redis are selected, and selecting Redis may also install and configure a Redis server. Verified (O-22): `php.d.prebuild` holds `imagick.ini`, `mbstring.ini` and `sodium.ini`; the global `php.d` holds `imagick.ini` and `sodium.ini` but no `mbstring.ini`.
+Operator-reported vendor behaviour (from a CWP newsletter, not verified): CWP installs PHP either from precompiled builds on its CDN or by local compilation when extra features such as Redis are selected, and selecting Redis may also install and configure a Redis server. Verified (O-22): the global PHP is a runnable 8.3 installation in the `/usr/local` bin directory whose configuration lives under `/usr/local/php` (section 21); `php.d.prebuild` holds `imagick.ini`, `mbstring.ini` and `sodium.ini`; the global `php.d` holds `imagick.ini` and `sodium.ini` but no `mbstring.ini`.
 
 - The builder supports existing vendor-precompiled and locally compiled installations, and requires neither. It never downloads or consumes CWP's precompiled artifacts.
 - Installation origin is never inferred from INI files. Prebuild configuration directories are never copied blindly.

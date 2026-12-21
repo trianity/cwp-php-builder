@@ -31,7 +31,7 @@ The builder must not modify CWP application code under `/usr/local/cwpsrv/` or `
 | `/etc/monit.d/php-fpm85` | Monit check. CWP copies a template from its panel resources **only if `/etc/monit.d` exists**; the repo builder writes its own file and installs Monit. V1 (O-12): the template exists, Monit is optional, and on the test server it runs with no application check | Repo `:207-258`, CWP-gen `:155-160` | Answered. Existing files are operator-owned; the builder registers a check only on `--enable-monit` (architecture §19) |
 | `/etc/csf/csf.pignore` | `exe:/opt/alt/php-fpm85/usr/sbin/php-fpm` (CWP) plus `exe:…/usr/bin/php` (repo). V1 (O-21): a fresh server lists the panel php-fpm twice and no application entry | Repo `:264-291`, CWP-gen `:150-152` | Answered. Preserved by default; target entry only on `--enable-csf-pignore`, never a generic PHP CLI (architecture §20) |
 | `/usr/local/apache/logs/phpmail.log` | `mail.log` target in `php.ini` | Repo `:156`, CWP-gen `:84` | Established; ownership and writability by pool users [U] |
-| `/var/lib/mysql/mysql.sock` | Default MySQL socket compiled in | `8.5.ini` `[mysql-sock]` | Established; existence [U] (O-10) |
+| `/var/lib/mysql/mysql.sock` | Default MySQL socket compiled in | `8.5.ini` `[mysql-sock]` | Established; exists on a fresh CWP (O-10); connectivity tested functionally (AC-24) |
 
 ## 2. Users, services and processes
 
@@ -117,10 +117,12 @@ Priority: **P1** blocks Prompt 02/03 design, **P2** needed before the first VPS 
 | O-19 | `libpq` installed, matching the AppStream `libpq-devel`; no PostgreSQL server, no PGDG packages |
 | O-12 | Monit 6 optional, installed and running with no application check (`monit summary`: System only); CWP's php-fpm85 template exists as a reference (architecture §19) |
 | O-21 | `csf.pignore` lists the panel php-fpm executable twice, no application PHP-FPM entry (architecture §20). Reported under the label O-10; recorded as O-21 because O-10 is the MySQL socket question |
-| O-22 | Fresh CWP before any PHP selector run: `/opt/alt` absent; panel PHP, CWP configuration, global `php.ini`, `php.d` and `php.d.prebuild` present; no global PHP binary; `mbstring.ini` only in `php.d.prebuild` (architecture §21, §22). Reported under the label O-05; recorded as O-22 because O-05 is the production `rpm -V libavif` check |
+| O-22 | Fresh CWP before any PHP selector run (corrected): `/opt/alt` absent; a global PHP 8.3 in `/usr/local/bin` (`php`, `php-cgi`, `phpdbg`, `lsphp`, `phpize`, `php-config`) with `/usr/bin/php` linking to it, configured under `/usr/local/php` (`php.ini`, `php.d`, `php.d.prebuild`, no `bin`); `mbstring.ini` only in `php.d.prebuild`; panel PHP and CWP configuration present (architecture §21, §22). Reported under the label O-05; recorded as O-22 because O-05 is the production `rpm -V libavif` check |
 | O-23 | CWP global PHP CLI (8.3 series) and LiteSpeed `lsphp`: OpenSSL 1.1 needed directly through an RPATH into `/usr/local/opensslso`, OpenSSL 3 through the system `libcurl` and the CWP `libc-client`: mixed majors in one process; also the CWP `libpcre2-8` and legacy `libpcre` (strategy §10.1, architecture §23) |
 | O-24 | `cwp-php-libs` RPM owns the CWP linker configuration, the CWP PCRE2 and libavif copies and the private OpenSSL 1.1 tree with its pkg-config metadata; protected vendor package (`OS_PROTECTED_PACKAGES`) |
 | O-25 | Production EL9 host with several earlier PHP builders: a C probe under `env -i` took the PCRE2 header from `/usr/local/include`, linked the distribution library and loaded a newer `/usr/local` copy at run time, with one SONAME, and ran; four-phase provenance is required (architecture §5.5) |
+| O-26 | Production EL9 host (anonymized): `rpm -V cwp-php-libs` reports changed PCRE2 symlink targets; static and libtool files added; four PCRE2 generations; a `Unable to start pcre module` failure resolved by an operator symlink correction; cause not established (audit F-20) |
+| O-10 | `/var/lib/mysql/mysql.sock` exists as a Unix socket owned by the `mysql` account; `--with-mysql-sock` kept; ownership and permissions never changed or assumed; connectivity tested functionally |
 
 | ID | Pri | Where | Question | Why it matters | Command (read-only) | Expected output | Effect on architecture |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -143,8 +145,8 @@ Priority: **P1** blocks Prompt 02/03 design, **P2** needed before the first VPS 
 | O-19 | P2 | snapshot 03, then target servers | Which repository provides the PostgreSQL client library, in which version, and is another PostgreSQL client or repository present? **V1 answered the first two**: `libpq` and `libpq-devel` 13 from `appstream`, with `pg_config`, `libpq-fe.h`, `libpq.so` and `libpq.pc`. Open: other clients or repositories on target servers | `pgsql`/`pdo_pgsql` are required (P03A); PHP 8.5.14 needs `libpq >= 10` found through pkg-config | `rpm -q libpq libpq-devel postgresql; dnf -C -q repoquery --qf '%{name}-%{evr} %{repoid}' libpq libpq-devel; dnf -C -q repolist` | `libpq-devel` available from `appstream`, version ≥ 10; no PostgreSQL repository besides the distribution | Confirms the assumed repository of `libpq-devel`; a different provider needs an operator decision (D-9) |
 | O-16 | P3 | production server | What does the production unit look like? | Type, PIDFile, command line used by Monit | `systemctl cat php-fpm85` | Upstream template with prefix substituted | Template for unit rendering |
 
-**Next command** (snapshot `03-cwppro-clean-firewall`, read-only): **O-10**, whether the MySQL socket compiled into `mysqli` and `pdo_mysql` exists:
+**Next command** (snapshot `03-cwppro-clean-firewall`, read-only): **O-15**, the SELinux mode, which decides whether the activation swap restores file contexts:
 
 ```bash
-ls -l /var/lib/mysql/mysql.sock
+getenforce
 ```

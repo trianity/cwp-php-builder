@@ -526,8 +526,6 @@ expect_real_profile_error() {
     plan_8514
     run section 'Confirmed observations'
     assert_line --regexp '^  O-25 +production EL9 host: .*pkg-config, the compiler header, the link input and the runtime library came from different PCRE2 builds.*compiled and ran.*environment sanitization alone does not isolate dependencies'
-    run grep -iE 'sandeep' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
-    assert_failure
 }
 
 @test "el9: libcurl is a verified runtime dependency and D-11 records the isolation mechanism" {
@@ -547,7 +545,7 @@ expect_real_profile_error() {
     run section 'Confirmed observations'
     assert_line --regexp '^  O-24 +.*rpm -V clean on a fresh install'
     assert_line --regexp '^  O-26 +production EL9 host: rpm -V cwp-php-libs reports changed PCRE2 symlink targets.*four PCRE2 generations.*Unable to start pcre module.*cause not established'
-    run grep -iE 'sandeep|2026-12-20|14:2[0-9]:' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
+    run grep -E '2026-12-20|[0-9]{2}:[0-9]{2}:[0-9]{2}' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
     assert_failure
 }
 
