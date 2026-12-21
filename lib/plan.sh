@@ -328,6 +328,13 @@ _cpb_plan_contract() {
         line="$(printf '  %-20s %-20s %-20s %s' "${id}" "${pkgs}" "${exts}" "${basis}")"
         printf '%s\n' "${line%"${line##*[! ]}"}"
     done
+    printf '\nProtected vendor packages (never installed, replaced or removed; rpm -V and file hashes before and after, updates detected as drift)\n'
+    ((${#CPB_PROTECTED[@]} > 0)) || printf '  none\n'
+    for record in "${CPB_PROTECTED[@]}"; do
+        IFS='|' read -r id pkgs basis <<<"${record}"
+        line="$(printf '  %-20s %-20s %s' "${id}" "${pkgs}" "${basis}")"
+        printf '%s\n' "${line%"${line##*[! ]}"}"
+    done
     printf '\n'
 }
 

@@ -20,6 +20,7 @@
 #   CPB_EXTENSIONS           extension records, profile order
 #   CPB_CAPABILITIES         requirements contract records, contract order
 #   CPB_BACKENDS             capability|package|executable|note, profile order
+#   CPB_PROTECTED            package|vendor|note, profile order
 #   CPB_OPEN_ITEMS           id|status|text, OS profile first
 #   CPB_BLOCKERS             id|text
 #   CPB_COMPLETE             yes | no
@@ -28,7 +29,7 @@ readonly -a CPB_OS_KEYS=(
     OS_ID:scalar OS_NAME:scalar OS_ARCH:scalar OS_LIBDIR:scalar
     OS_REPOSITORIES:array OS_PACKAGES:array OS_RUNTIME_LIBRARIES:array
     OS_OBSERVATION_SOURCE:scalar OS_OBSERVED_PRESENT:array OS_OBSERVED_ABSENT:array
-    OS_TEST_BACKENDS:array OS_OPEN_ITEMS:array
+    OS_TEST_BACKENDS:array OS_PROTECTED_PACKAGES:array OS_OPEN_ITEMS:array
 )
 # The *_REQUIRED and *_NONEMPTY lists are passed by name to _cpb_require_keys.
 # shellcheck disable=SC2034
@@ -626,6 +627,37 @@ _cpb_validate_backends() {
     done
 }
 
+# _cpb_validate_protected <label>: OS_PROTECTED_PACKAGES names vendor
+# packages that the builder must never install, replace, remove or link
+# against; P04 and P11A verify them with rpm -V and file hashes. A protected
+# package can therefore not also be a build package or a runtime library.
+_cpb_validate_protected() {
+    local label="$1" record name vendor key
+    local -a items=()
+    local -A declared=() seen=()
+    CPB_PROTECTED=()
+    cpb_has OS_PROTECTED_PACKAGES || return 0
+    for key in OS_PACKAGES OS_RUNTIME_LIBRARIES; do
+        cpb_has "${key}" || continue
+        cpb_get_array "${key}" items
+        for record in "${items[@]}"; do declared[${record%%|*}]="${key}"; done
+    done
+    cpb_get_array OS_PROTECTED_PACKAGES items
+    for record in "${items[@]}"; do
+        _cpb_fields "${label}" OS_PROTECTED_PACKAGES "${record}" 3 'package|vendor|note'
+        name="${_CPB_F[0]}" vendor="${_CPB_F[1]}"
+        [[ "${name}" =~ ${CPB_NAME_RE} ]] || _cpb_profile_fail "${label}: protected package: invalid name '${name}'"
+        [[ -n "${vendor}" ]] || _cpb_profile_fail "${label}: protected package ${name} needs a vendor"
+        [[ "${vendor}" =~ ${CPB_NAME_RE} ]] ||
+            _cpb_profile_fail "${label}: protected package ${name}: invalid vendor '${vendor}'"
+        [[ -z "${declared[${name}]:-}" ]] ||
+            _cpb_profile_fail "${label}: protected package ${name} is also declared in ${declared[${name}]}"
+        [[ -z "${seen[${name}]:-}" ]] || _cpb_profile_fail "${label}: duplicate protected package ${name}"
+        seen[${name}]=1
+        CPB_PROTECTED+=("${record}")
+    done
+}
+
 # cpb_resolve <profile-root> <label-root> <version> <os-id or empty>
 # <label-root> replaces <profile-root> in diagnostics and output, so that no
 # host-specific path appears in the plan.
@@ -683,6 +715,7 @@ cpb_resolve() {
     _cpb_select_runtime_and_observations
     _cpb_validate_contract "${CPB_LABEL_REQ}"
     _cpb_validate_backends "${CPB_LABEL_OS}"
+    _cpb_validate_protected "${CPB_LABEL_OS}"
     _cpb_collect_blockers
 }
 
@@ -733,6 +766,10 @@ cpb_resolve_dump() {
     for record in "${CPB_BACKENDS[@]}"; do
         IFS='|' read -r name source version _ <<<"${record}"
         printf 'backend %s %s %s\n' "${name}" "${source}" "${version}"
+    done
+    for record in "${CPB_PROTECTED[@]}"; do
+        IFS='|' read -r name source _ <<<"${record}"
+        printf 'protected %s %s\n' "${name}" "${source}"
     done
     for record in "${CPB_BLOCKERS[@]}"; do
         printf 'blocker %s %s\n' "${record%%|*}" "${record#*|}"

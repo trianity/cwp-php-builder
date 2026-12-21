@@ -509,3 +509,14 @@ expect_real_profile_error() {
     run grep -E '1\.1\.1t|8\.3\.38' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
     assert_failure
 }
+
+@test "el9: cwp-php-libs is a protected vendor package, recorded as O-24 without versions" {
+    plan_8514
+    run section 'Protected vendor packages (never installed, replaced or removed; rpm -V and file hashes before and after, updates detected as drift)'
+    assert_line --regexp '^  cwp-php-libs +cwp +.*linker configuration.*private OpenSSL 1\.1.*never used for a build'
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-24 +cwp-php-libs owns the CWP linker configuration.*pre-existing rpm -V differences are recorded'
+    run grep -E '1\.0-2|libavif\.so\.15' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
+    assert_failure
+}

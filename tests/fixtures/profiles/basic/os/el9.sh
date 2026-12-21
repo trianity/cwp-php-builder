@@ -38,12 +38,17 @@ OS_OBSERVATION_SOURCE="fixture observation, point in time"
 OS_OBSERVED_PRESENT=(gcc make automake)
 OS_OBSERVED_ABSENT=(autoconf bison)
 
-# id|status|text
+# package|vendor|note
+OS_PROTECTED_PACKAGES=(
+    "vendor-libs|fixture-vendor|fixture protected vendor package"
+)
+
 # capability|package|executable|note
 OS_TEST_BACKENDS=(
     "cache|memcached|memcached|fixture disposable backend"
 )
 
+# id|status|text
 OS_OPEN_ITEMS=(
     "FX-1|blocking|fixture: c-client source undecided"
     "FX-2|observation|fixture: repositories not observed"

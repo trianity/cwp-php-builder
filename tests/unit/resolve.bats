@@ -167,7 +167,7 @@ copy_profiles_fresh() {
 
 @test "profile: keys are owned by their profile" {
     printf 'PHP_MINOR=8.5\n' >>"${PROFILES}/os/el9.sh"
-    expect_profile_error "<profiles>/os/el9.sh:52: unknown key 'PHP_MINOR'"
+    expect_profile_error "<profiles>/os/el9.sh:57: unknown key 'PHP_MINOR'"
 }
 
 @test "profile: OS_ID must match the profile file" {
@@ -648,6 +648,28 @@ copy_profiles_again() {
     copy_profiles_again
     edit os/el9.sh 's/^    "cache|memcached|memcached|fixture disposable backend"$/&\n    "cache|valkey|valkey-server|second"/'
     expect_profile_error 'duplicate test backend for cache'
+}
+
+@test "protected: vendor packages are listed and never declared by the builder" {
+    run resolve
+    assert_success
+    assert_line 'protected vendor-libs fixture-vendor'
+    edit os/el9.sh 's/^    "vendor-libs|fixture-vendor|/    "zlib-devel|fixture-vendor|/'
+    expect_profile_error '<profiles>/os/el9.sh: protected package zlib-devel is also declared in OS_PACKAGES'
+    copy_profiles_again
+    edit os/el9.sh 's/^    "vendor-libs|fixture-vendor|/    "c-client|fixture-vendor|/'
+    expect_profile_error '<profiles>/os/el9.sh: protected package c-client is also declared in OS_RUNTIME_LIBRARIES'
+}
+
+@test "protected: records need valid names, a vendor and no duplicates" {
+    edit os/el9.sh 's/^    "vendor-libs|fixture-vendor|/    "bad name!|fixture-vendor|/'
+    expect_profile_error "protected package: invalid name 'bad name!'"
+    copy_profiles_again
+    edit os/el9.sh 's/^    "vendor-libs|fixture-vendor|/    "vendor-libs||/'
+    expect_profile_error 'protected package vendor-libs needs a vendor'
+    copy_profiles_again
+    edit os/el9.sh 's/^    "vendor-libs|fixture-vendor|fixture protected vendor package"$/&\n    "vendor-libs|other|second"/'
+    expect_profile_error 'duplicate protected package vendor-libs'
 }
 
 @test "items: confirmed observations are accepted and are not blockers" {

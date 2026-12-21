@@ -127,6 +127,12 @@ OS_OBSERVED_ABSENT=(
     postgresql-server
 )
 
+# package|vendor|note: vendor packages the builder never installs, replaces,
+# removes or links against; verified with rpm -V and file hashes (O-24)
+OS_PROTECTED_PACKAGES=(
+    "cwp-php-libs|cwp|CWP linker configuration, CWP PCRE2 and libavif copies, private OpenSSL 1.1 with its pkg-config metadata: never used for a build"
+)
+
 # capability|package|executable|note
 # Disposable backends that the integration harness starts for a contract
 # capability. The builder never installs, enables, restarts or configures
@@ -150,11 +156,12 @@ OS_OPEN_ITEMS=(
     "O-05|observation|rpm -V libavif libavif-devel on a production server (D-7)"
     "O-06|confirmed|cwpsvc user and group exist on the test server (nologin shell, home under the CWP tree); identities are resolved through NSS at run time, never hard-coded, never created or changed by the builder"
     "O-07|confirmed|panel PHP: cwp-phpfpm and cwpsrv-phpfpm run the same CWP php-fpm (php71 directory) with different configurations, Restart=always, cwp-phpfpm with an AI-Robot OnFailure unit; their running masters map libssl and libcrypto 3 from /usr/lib64 and the CWP libpcre2-8 from the /usr/local library directory: actual runtime dependency confirmed"
+    "O-12|confirmed|Monit is optional (installed and started by the operator on the test server); the CWP php-fpm85 template is a reference, not builder-owned: it matches the master by FPM configuration path, uses systemctl, checks the cwpsvc socket and runs AI-Robot on restart; a CWP cron reportedly rewrites unmarked checks (unverified); Monit running with no application check configured, a supported state: existing monitoring is preserved and PHP-FPM monitoring is registered only on explicit opt-in; Monit is never installed, enabled or started by the builder"
+    "O-18|confirmed|test server only: one root filesystem shared by /tmp, /var/tmp, /var/lib, /opt and /usr/local/src, about 40 GB free, no noexec, user and group quotas enabled. Layouts differ between providers; not universal, check inspects every host"
+    "O-19|confirmed|libpq installed in the version of the AppStream libpq-devel; no PostgreSQL server and no PGDG packages; only libpq-devel needs installing. External repository configuration unverified"
     "O-20|confirmed|panel PHP version is read from the binary: the 8.3 series with external PCRE2 (JIT on) and OpenSSL 3; php71 is a legacy name that a CWP update may change, so neither prefix nor version is ever inferred from it"
     "O-21|confirmed|csf.pignore lists the panel php-fpm executable twice (operator-managed duplicate: reported, never removed); no application PHP-FPM entry; new exclusions are added only with explicit operator approval, never duplicated, never for generic PHP CLI binaries"
     "O-22|confirmed|fresh CWP before any PHP selector run: /opt/alt absent, the panel PHP and global PHP configuration directories present without a global PHP binary; directory existence does not establish installation state, and a first installation is supported; the global php.d and the prebuild INI directory hold extension INI files that differ (mbstring only in the prebuild set): neither origin nor loaded modules are inferred from INI files, and none is copied"
     "O-23|confirmed|global PHP CLI on a fresh CWP: an 8.3-series binary built with a pkg-config path into a private OpenSSL 1.1 under the /usr/local tree; it needs OpenSSL 1.1 directly through an RPATH, while the distribution libcurl and the CWP libc-client it loads need OpenSSL 3: mixed OpenSSL majors in one process, plus the CWP libpcre2-8 and legacy libpcre; the LiteSpeed lsphp has the same OpenSSL 1.1 linkage and RPATH; never repeated by a new artifact, never repaired (no RPATH patching or SONAME symlinks); the existing installation is left as is"
-    "O-12|confirmed|Monit is optional (installed and started by the operator on the test server); the CWP php-fpm85 template is a reference, not builder-owned: it matches the master by FPM configuration path, uses systemctl, checks the cwpsvc socket and runs AI-Robot on restart; a CWP cron reportedly rewrites unmarked checks (unverified); Monit running with no application check configured, a supported state: existing monitoring is preserved and PHP-FPM monitoring is registered only on explicit opt-in; Monit is never installed, enabled or started by the builder"
-    "O-18|confirmed|test server only: one root filesystem shared by /tmp, /var/tmp, /var/lib, /opt and /usr/local/src, about 40 GB free, no noexec, user and group quotas enabled. Layouts differ between providers; not universal, check inspects every host"
-    "O-19|confirmed|libpq installed in the version of the AppStream libpq-devel; no PostgreSQL server and no PGDG packages; only libpq-devel needs installing. External repository configuration unverified"
+    "O-24|confirmed|cwp-php-libs owns the CWP linker configuration file, the CWP libpcre2-8, libpcre2-posix and libavif copies in the /usr/local library directories and the private OpenSSL 1.1 tree (shared and static libraries, headers, pkg-config metadata); protected: never overwritten, removed or replaced, its linker configuration never changed; package version and file hashes are recorded, pre-existing rpm -V differences are recorded and kept apart from changes made by a run, and an update between build and activation is drift"
 )

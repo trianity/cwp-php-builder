@@ -506,3 +506,10 @@ run_with_stubs() {
     run section 'Verification phases'
     assert_line --regexp '^  live_verify +.*mapped OpenSSL of the running FPM master and workers.*IMAP over TLS'
 }
+
+@test "plan: protected vendor packages are listed with their rules" {
+    run_fixture_plan 8.5.14
+    assert_success
+    run section 'Protected vendor packages (never installed, replaced or removed; rpm -V and file hashes before and after, updates detected as drift)'
+    assert_output '  vendor-libs          fixture-vendor       fixture protected vendor package'
+}
