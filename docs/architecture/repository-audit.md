@@ -324,6 +324,19 @@ Compilation, linking and execution all succeeded; the environment is still incon
 
 **Consequence:** decisions D-PCRE-01 to D-PCRE-05 ([standalone-builder.md §5.5](standalone-builder.md#55-four-phase-dependency-provenance)), recovery states (§13.4), AC-62 to AC-65, and the regression matrix in [el9-integration.md §5.8](../testing/el9-integration.md#58-pcre2-contamination-and-recovery-matrix-ac-63-ac-64).
 
+### F-21 — RPM-owned build inputs overwritten: libavif (High) [O]
+
+Confirms the suspicion in F-06. On an anonymized production EL9 server the installed `libavif` and `libavif-devel` RPMs are the 1.1 series, but:
+
+- `rpm -V libavif-devel` reports as modified `/usr/include/avif/avif.h`, both CMake files under `/usr/lib64/cmake/libavif/`, `/usr/lib64/pkgconfig/libavif.pc` and the development symlink `/usr/lib64/libavif.so`;
+- the header and the pkg-config metadata report 0.11.1;
+- the RPM expects `libavif.so -> libavif.so.16 -> libavif.so.16.1.1`, but the development symlink now points at `libavif.so.15` (`.15.0.1`), an older ABI; the RPM's ABI 16 runtime library is still present;
+- further providers exist: the vendor `libavif.so.15.0.1` in the `/usr/local` `lib64` directory (`cwp-php-libs`, O-24) and a private `libavif.so.16.1.1` under `/opt/php-build-deps/lib64`, which differs in size from the RPM file of the same name and SONAME.
+
+RPM-owned system development files were overwritten and the development symlink redirected to an older ABI. Package presence, RPM ownership and approved filesystem paths therefore do not establish dependency integrity: a build would compile against the 0.11 header, link against ABI 15 and run against whichever copy the loader finds. Responsibility is not attributed to any builder.
+
+**Consequence:** build input integrity verification (architecture §5.5, AC-66), the regression scenarios in [el9-integration.md §5.9](../testing/el9-integration.md#59-build-input-integrity-avif-ac-66), and isolation alternatives for D-11. Production RPMs are never repaired automatically.
+
 ## 6. Cross-cutting checklist
 
 | Item from the brief | Present? | Primary evidence |

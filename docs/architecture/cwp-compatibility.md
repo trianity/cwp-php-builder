@@ -71,7 +71,7 @@ The new builder renders the CWP-gen variant from a template and never overwrites
 | Monit | CWP copies a template if `/etc/monit.d` exists; the repo builder installs Monit itself; a CWP cron reportedly rewrites unmarked checks (O-12, unverified) | Preserve by default: never install, enable, start or reload Monit without a change; suspend only a monitored target check and restore its recorded state; register only with `--enable-monit` after `monit -t` (architecture §19) |
 | CSF/LFD | `csf.pignore` stops LFD process-tracking alerts for PHP binaries | Preserve operator entries and duplicates; add the target's executable only with explicit approval, once; run `csf -r` **only when the file changed**; never touch `csf.conf`, `csf.allow`, SSH settings (architecture §20) |
 | Logs | FPM master log `…/usr/var/log/php-fpm.log` [A]; per-pool logs per CWP template [U]; `phpmail.log` | Verify after install |
-| SELinux | CWP servers normally run with SELinux disabled [A] | O-15 |
+| SELinux | Disabled on the test server (O-15); not generalized | Mode detected at run time (Disabled, Permissive, Enforcing); never disabled or weakened; contexts preserved; Enforcing untested (architecture §25, AC-67) |
 
 ## 5. Ownership boundaries
 
@@ -123,6 +123,8 @@ Priority: **P1** blocks Prompt 02/03 design, **P2** needed before the first VPS 
 | O-25 | Production EL9 host with several earlier PHP builders: a C probe under `env -i` took the PCRE2 header from `/usr/local/include`, linked the distribution library and loaded a newer `/usr/local` copy at run time, with one SONAME, and ran; four-phase provenance is required (architecture §5.5) |
 | O-26 | Production EL9 host (anonymized): `rpm -V cwp-php-libs` reports changed PCRE2 symlink targets; static and libtool files added; four PCRE2 generations; a `Unable to start pcre module` failure resolved by an operator symlink correction; cause not established (audit F-20) |
 | O-10 | `/var/lib/mysql/mysql.sock` exists as a Unix socket owned by the `mysql` account; `--with-mysql-sock` kept; ownership and permissions never changed or assumed; connectivity tested functionally |
+| O-05 | Production EL9 host (anonymized): `rpm -V libavif-devel` reports the RPM-owned header, pkg-config and CMake files and the development symlink modified; header and metadata from an older release, symlink to an older ABI, RPM runtime intact; three providers share the name (audit F-21) |
+| O-15 | Test server: SELinux disabled; not generalized (architecture §25) |
 
 | ID | Pri | Where | Question | Why it matters | Command (read-only) | Expected output | Effect on architecture |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -138,15 +140,11 @@ Priority: **P1** blocks Prompt 02/03 design, **P2** needed before the first VPS 
 | O-09 | P2 | production server | What does a CWP-written user pool contain? | Socket naming, user, includes that the builder must keep working | `sed -n '1,40p' "$(ls /opt/alt/php-fpm85/usr/etc/php-fpm.d/users/*.conf \| head -1)"` (redact names) | `[user]` pool, `listen = …/var/sockets/<user>.sock` [A] | Confirms socket path contract and preserved directories |
 | O-11 | P2 | production server | How do vhosts reference PHP-FPM sockets? | Apache `proxy_fcgi` contract | `grep -rhoE 'proxy:unix:[^"|]+' /usr/local/apache/conf.d/vhosts/ \| sort -u \| head -5` | `proxy:unix:/opt/alt/php-fpm85/usr/var/sockets/<user>.sock` | Confirms that sockets are the only coupling between CWP vhosts and the builder |
 | O-14 | P2 | production server | Where does CWP record that PHP-FPM 8.5 exists? | Version discovery; must not fabricate registration | `grep -rlE 'php-fpm85\|8\.5\.1[0-9]' /usr/local/cwp/.conf/ 2>/dev/null \| head` | Generated conf files, possibly a version/state file | If only the selector files reference it, discovery is probably filesystem/unit based [U]; confirm by VPS test AC-21 |
-| O-15 | P3 | snapshot 03 | SELinux mode? | Socket labels and `ldd` behaviour | `getenforce` | `Disabled` | If enforcing, add labelling to scope |
+| O-15 | P3 | snapshot 03 | SELinux mode? | Socket labels and `ldd` behaviour | `getenforce` | `Disabled` | **Answered in V1** (above): disabled on the test server; detected at run time on every host |
 | O-10 | P3 | snapshot 03 | Does the compiled-in MySQL socket path exist? | mysqli/pdo_mysql default socket | `ls -l /var/lib/mysql/mysql.sock` | Socket owned by `mysql` | Keep or change `--with-mysql-sock` |
-| O-05 | P3 | production server | Are RPM-owned libavif files intact? | F-06: source build into `/usr` | `rpm -V libavif libavif-devel` | No output if intact | If modified, document a production clean-up step (outside builder scope) |
+| O-05 | P3 | production server | Are RPM-owned libavif files intact? | F-06: source build into `/usr` | `rpm -V libavif libavif-devel` | No output if intact | If modified, document a production clean-up step (outside builder scope); **answered** (above, F-21) |
 | O-13 | P3 | production server | Does CWP's UI edit `php.ini` of php-fpm85 after installation? | Merge strategy for `php.ini` | `rpm -qf /opt/alt/php-fpm85/usr/php/php.ini 2>&1; stat -c '%y' /opt/alt/php-fpm85/usr/php/php.ini` | Not owned by any package; mtime later than last build if the UI edits it | Decides whether `php.ini` is "shared, merge" or "builder-owned" |
 | O-19 | P2 | snapshot 03, then target servers | Which repository provides the PostgreSQL client library, in which version, and is another PostgreSQL client or repository present? **V1 answered the first two**: `libpq` and `libpq-devel` 13 from `appstream`, with `pg_config`, `libpq-fe.h`, `libpq.so` and `libpq.pc`. Open: other clients or repositories on target servers | `pgsql`/`pdo_pgsql` are required (P03A); PHP 8.5.14 needs `libpq >= 10` found through pkg-config | `rpm -q libpq libpq-devel postgresql; dnf -C -q repoquery --qf '%{name}-%{evr} %{repoid}' libpq libpq-devel; dnf -C -q repolist` | `libpq-devel` available from `appstream`, version ≥ 10; no PostgreSQL repository besides the distribution | Confirms the assumed repository of `libpq-devel`; a different provider needs an operator decision (D-9) |
 | O-16 | P3 | production server | What does the production unit look like? | Type, PIDFile, command line used by Monit | `systemctl cat php-fpm85` | Upstream template with prefix substituted | Template for unit rendering |
 
-**Next command** (snapshot `03-cwppro-clean-firewall`, read-only): **O-15**, the SELinux mode, which decides whether the activation swap restores file contexts:
-
-```bash
-getenforce
-```
+**Next command:** none. Every V1 observation is answered; P04 rediscovers each one at run time instead of relying on these records.

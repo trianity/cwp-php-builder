@@ -39,7 +39,7 @@ flowchart TD
 
 | Scenario | Start | Steps | Criteria |
 | --- | --- | --- | --- |
-| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions. Answered in V1: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-10, O-21, O-22, O-23, O-24 (O-25, O-26 from a production host). Outstanding: O-15 | input to P03 |
+| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions. Answered in V1: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-10, O-15, O-21, O-22, O-23, O-24 (O-05, O-25, O-26 from a production host). Outstanding: none | input to P03 |
 | T1 Clean install | fresh 03 | baseline → `./build.sh check 8.5.14` → `./build.sh install 8.5.14` → after-capture → functional tests → CWP UI checklist | AC-01…AC-25, AC-27…AC-29, AC-35, AC-36 |
 | T2 Repeat | after T1 | `./build.sh install 8.5.14` again → after-capture | AC-30 |
 | T3 Takeover | fresh 03 + CWP selector build of php-fpm85 via the CWP UI (the old "step 1") | create a test account on 8.5, record pools, then run the builder | AC-26, AC-14 (shows what the legacy build changed vs. what the builder changes) |
@@ -228,11 +228,27 @@ Permanent regression scenarios from F-20. Synthetic fixtures and isolated tempor
 
 P12 runs the complete matrix, verifies that a clean host is preserved, and checks that each failure diagnostic is reproducible.
 
+### 5.9 Build input integrity, AVIF (AC-66)
+
+Permanent synthetic scenarios from F-21; they reuse the four-phase model of §5.7.
+
+| Scenario | Fixture | Expected | First milestone |
+| --- | --- | --- | --- |
+| Installed RPM version B, headers and metadata version A | `tests/fixtures/deps/avif/libavif.evidence` | violation; input rejected or an isolated alternative used | P04 (detect), P05 (enforce) |
+| Modified RPM-owned metadata | `tests/fixtures/deps/avif/rpm-verify.before` | reported as pre-existing; identical after the run | P04 |
+| Development symlink redirected to an older ABI | `libavif.evidence` (`link.devsymlink.abi`) | violation | P05 |
+| Original runtime library intact | `libavif.evidence` (`runtime.rpm.verify=clean`) | the intact runtime does not excuse the contaminated development inputs | P05, P06 |
+| Several binaries with one SONAME | `tests/fixtures/deps/avif/providers.evidence` | told apart by owner and digest; an unowned copy is never a candidate input | P05, P06 |
+
+### 5.10 SELinux enabled (AC-49, AC-67), future sessions
+
+The test server runs with SELinux disabled (O-15). Before Enforcing compatibility is claimed, disposable sessions run the full install, activation and rollback with SELinux **permissive** (all AVC denials collected and reviewed) and then **enforcing**: the target's contexts match the policy after each step, the FPM sockets are reachable by the web server, no policy, boolean or mode is changed by the builder, and `check` reports the mode correctly in each case.
+
 ## 6. Order of first VPS sessions
 
 | Session | Restore | Purpose | Prerequisite prompt |
 | --- | --- | --- | --- |
-| V1 | 03 | T0 baseline answers (done: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-10, O-21, O-22, O-23, O-24; next: O-15) | none |
+| V1 | 03 | T0 baseline answers (done: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-10, O-15, O-21, O-22, O-23, O-24; none outstanding) | none |
 | V2 | 03 | `plan` and `check` only (read-only phases) | P04 |
 | V3 | 03 | `build` only: staging + stage tests, no activation | P08 |
 | V4 | 03 | T1 full install | P11A |

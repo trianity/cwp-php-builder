@@ -232,7 +232,7 @@ For each relevant native dependency (OpenSSL, libcurl, libxml2, ICU, libzip, lib
 | --- | --- |
 | D-PCRE-01 | Bundled PCRE2. Every new PHP 8.5 target uses PHP's bundled PCRE2 with JIT; external PCRE2 selection for the PCRE extension is rejected; the build configuration and the runtime characteristics prove it. A `libpcre2` in an unrelated dependency is classified separately and never read as PHP using an external PCRE2. |
 | D-PCRE-02 | Protected host state. The builder never modifies vendor or system PCRE2 installations, the global linker configuration, vendor library symlinks, unrelated development headers, vendor RPM-owned shared libraries or the CWP panel PHP, never repairs pre-existing vendor dependency conflicts, and never executes CWP repair or build hooks. |
-| D-PCRE-03 | Isolation. Environment sanitization is mandatory but not sufficient. A reproducible isolation strategy controls header search paths including built-in include directories, pkg-config providers, link-time search paths, configure feature detection and runtime resolution. Candidates evaluated in P05: controlled build roots, isolated dependency environments, verified compiler search paths, an isolated EL9 build environment, explicit provider allowlists. A mandatory container dependency needs its own architecture decision (D-11). |
+| D-PCRE-03 | Isolation. Environment sanitization is mandatory but not sufficient. A reproducible isolation strategy controls header search paths including built-in include directories, pkg-config providers, link-time search paths, configure feature detection and runtime resolution. Candidates evaluated in P05: controlled build roots, isolated dependency environments, verified compiler search paths, an isolated EL9 build environment, explicit provider allowlists. A mandatory container dependency needs its own architecture decision (D-11). An isolated EL9 build root, for example one built with Mock from approved repositories, is a further alternative for evaluation; no isolation technology is mandatory yet. |
 | D-PCRE-04 | Four-phase verification of every relevant native dependency (table above), with dependency-specific compatibility rules: compatible provenance and capabilities, not universal patch-version equality. |
 | D-PCRE-05 | Candidate-specific enforcement. A contaminated host does not by itself block an otherwise isolated build. Findings are classified as host inconsistency, unrelated vendor dependency, unexpected candidate dependency, unverified required dependency, or confirmed candidate incompatibility. Host findings are reported; a candidate is blocked when its required isolation, provenance or compatibility cannot be established. |
 
@@ -249,6 +249,15 @@ The same assurance applies to every native dependency, each with rules that fit 
 | IMAP c-client and Kerberos | `libc-client` matching `uw-imap-devel` (D-1); OpenSSL 3 and GSSAPI from the distribution; IMAP over TLS |
 
 `pkg-config` output, a successful compilation and a successful startup are each insufficient on their own.
+
+**Build input integrity (F-21).** Package presence, RPM ownership and an approved path do not prove that a build input is what the package installed. For every selected build input package (`OS_PACKAGES` selected by the plan) `check` (P04) and the build (P05) run `rpm -V` and inspect the files the four phases use: headers, pkg-config files, CMake metadata, development symlinks and their targets, and the library files themselves (canonical path, ABI from the SONAME, digest, owner).
+
+- A difference that existed before the run is recorded in the pre-operation state as pre-existing contamination, kept apart from any change made by the run (which must be none).
+- A selected input with an integrity difference that the four phases would use is rejected, or replaced by an independently verified isolated alternative (D-11); it is never used silently.
+- A development symlink that points at another ABI than the RPM's runtime library is a violation even when that runtime library is intact.
+- Several binaries with one SONAME are distinguished by owner and digest, never by SONAME or file name.
+- Production RPMs are never repaired, reinstalled or re-linked automatically; the report names the affected files and the operator decides.
+- This reuses the four phases; PCRE2-specific rules are not repeated here.
 
 ## 6. Cross-cutting concerns
 
@@ -581,3 +590,13 @@ The current implementation target remains the versioned application PHP-FPM 8.5 
 | LiteSpeed PHP (LSAPI) | an `lsphp` build | the LiteSpeed handler configuration |
 
 They share the requirements contract, dependency resolution, source verification, compiler environment isolation and ELF verification. Each needs its own profile, acceptance criteria and integration run before it is supported; none changes the vendor binaries it would replace.
+
+## 25. SELinux
+
+Evidence (V1, confirmed, O-15): SELinux is disabled on the disposable EL9 CWP test server. This is not generalized to other installations.
+
+- `check` (P04) detects the mode at run time: Disabled, Permissive or Enforcing (`getenforce`, `sestatus`), and records it in the pre-operation state.
+- The builder never disables SELinux, never switches it to permissive and never weakens policy (no new policy modules, no booleans changed).
+- Staging, activation and rollback preserve applicable security contexts: the candidate tree receives the contexts the policy assigns to the live prefix, the swap keeps them, and rollback restores them (AC-49).
+- Compatibility with Enforcing is not claimed until the integration tests of el9-integration §5.10 pass.
+

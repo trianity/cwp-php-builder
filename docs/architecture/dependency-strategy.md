@@ -176,10 +176,9 @@ O-18 (confirmed, test server only): an XFS root filesystem of about 44 GB with a
 
 ## 9. Outstanding observations
 
-Answered in V1 and recorded as confirmed evidence: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21 (CSF baseline), O-22 (fresh filesystem baseline and inherited INI files), O-23 (mixed OpenSSL in the CWP global PHP and lsphp), O-24 (cwp-php-libs), O-25 (cross-phase PCRE2 contamination on a production host), O-26 (production PCRE2 integrity differences), O-10 (MySQL socket). Still requested one at a time on the disposable EL9 test server (read-only commands in [cwp-compatibility.md §6](cwp-compatibility.md#6-missing-observations)):
+Answered in V1 and recorded as confirmed evidence: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21 (CSF baseline), O-22 (fresh filesystem baseline and inherited INI files), O-23 (mixed OpenSSL in the CWP global PHP and lsphp), O-24 (cwp-php-libs), O-25 (cross-phase PCRE2 contamination on a production host), O-26 (production PCRE2 integrity differences), O-10 (MySQL socket), O-05 (libavif build input contamination), O-15 (SELinux disabled on the test server). Outstanding:
 
-1. **O-15**: SELinux mode (relevant for §11 and the swap).
-2. **O-05** on a production server (`rpm -V libavif`).
+None. Every V1 observation is answered; P04 rediscovers each one at run time.
 
 Also outstanding outside the observation list: the independent fingerprint confirmation for D-1 (§3.2).
 
@@ -209,6 +208,10 @@ This section supersedes the earlier incremental PCRE2 notes. The full evidence i
 - **Experiment (O-25):** metadata 10.40, header 10.39 from `/usr/local/include`, link input 10.40 from the distribution, runtime 10.45 from `/usr/local`; compilation, linking and execution all succeeded.
 
 Consequences: PHP keeps its bundled PCRE2 with JIT (D-PCRE-01); environment sanitization is kept but is not sufficient (D-PCRE-03, D-11); every native dependency is verified in four phases with dependency-specific rules (D-PCRE-04, architecture §5.5); host findings and candidate violations are classified separately (D-PCRE-05); the recovery model distinguishes the pre-operation state from the last known-good installation (architecture §13.4). Acceptance: AC-62 to AC-65.
+
+### 10.1.1 Build input contamination: libavif (F-21, O-05)
+
+On a production server the RPM-owned `libavif-devel` header, pkg-config and CMake files belong to an older release and the development symlink points at an older ABI, while the RPM's runtime library is intact; three providers share the name. The selected build inputs are therefore checked with `rpm -V` and in the four phases (architecture §5.5, build input integrity; AC-66). A contaminated input is rejected or replaced by an independently verified isolated alternative (D-11); production RPMs are never repaired.
 
 ### 10.2 CWP's private OpenSSL 1.1 and cwp-php-libs (O-23, O-24)
 
