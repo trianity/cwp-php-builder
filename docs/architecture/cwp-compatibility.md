@@ -1,0 +1,130 @@
+# CWP compatibility contract: PHP-FPM 8.5 on EL9
+
+The standalone builder replaces CWP's **compilation** of PHP-FPM. It must leave CWP's **management** of PHP-FPM working: per-user pools, per-domain version selection, service control and panel PHP. Evidence tags and finding IDs are defined in [repository-audit.md](repository-audit.md).
+
+Source of each contract:
+
+- **Repo**: written by `builders/build-php-fpm85-el9.sh` at `89adf16`.
+- **CWP-gen**: written by CWP's own generated build script [H: `sh/el9/php-fpm-8.3.sh`], i.e. what the CWP selector itself produces.
+- **Observe**: not determinable from the repository; needs a read-only observation (§6) or an integration test.
+
+The builder must not modify CWP application code under `/usr/local/cwpsrv/` or `/usr/local/cwp/`, and must not invent registration steps that CWP itself does not perform.
+
+## 1. Filesystem contract
+
+| Path | Contract | Source | Status |
+| --- | --- | --- | --- |
+| `/opt/alt/php-fpm85/usr/` | Installation prefix (`--prefix`) | Repo `:12`, CWP-gen | **Established** |
+| `…/usr/bin/php` | CLI binary; used by CWP hooks and cron jobs | Repo (via `make install`) | Established; consumers of the CLI path [U] |
+| `…/usr/bin/phpize`, `…/usr/bin/php-config` | Extension toolchain; CWP hooks test `php-config` to decide "PHP build succeeded" (`hooks/el9/8.6/external_modules/redis.sh:2`) | Repo, CWP-gen | Established |
+| `…/usr/sbin/php-fpm` | FPM master; referenced by unit file and `csf.pignore` | Repo `:268`, CWP-gen `:151` | Established |
+| `…/usr/php/php.ini` | Main ini (`--with-config-file-path`); CWP copies `php.ini-production` and applies 4 edits | Repo `:151-156`, CWP-gen `:78-84` | Established. Whether the CWP UI edits this file later [U] (O-13) |
+| `…/usr/php/php.d/*.ini` | Scan dir (`--with-config-file-scan-dir`); one ini per extension | Repo, all hooks | Established |
+| `…/usr/etc/php-fpm.conf` | **One line**: `include=…/usr/etc/php-fpm.d/*.conf`; no `[global]` section, so FPM defaults apply (pid, error_log) | Repo `:159`, CWP-gen `:99` | Established |
+| `…/usr/etc/php-fpm.d/users.conf` | **One line**: `include=…/php-fpm.d/users/*.conf` | Repo `:158`, CWP-gen `:98` | Established |
+| `…/usr/etc/php-fpm.d/cwpsvc.conf` | `[cwpsvc]` pool for CWP's own service account | Repo `:161-173`, CWP-gen `:101-125` | Established, but contents **differ** (§3) |
+| `…/usr/etc/php-fpm.d/users/` | Per-user pools written **by CWP** when a user/domain selects PHP-FPM 8.5. Must be preserved across upgrades | Repo `:149` creates the dir only | Directory established; file format and writer [U] (O-08, O-09) |
+| `…/usr/var/sockets/` | Socket directory; `cwpsvc.sock` and per-user sockets | Repo `:147,163`, CWP-gen `:95,103` | Directory established; per-user socket names [U] (O-09) |
+| `…/usr/var/log/`, `…/usr/var/run/` | FPM default `error_log` and `pid` locations when `php-fpm.conf` has no `[global]` | none | [A] created by `make install`; verify in P05 |
+| `/usr/lib/systemd/system/php-fpm85.service` | Unit generated from `sapi/fpm/php-fpm.service` with `${prefix}` substitution | Repo `:176-178`, CWP-gen `:127-129` | Established |
+| `/usr/local/apache/conf.d/php-fpm.conf` | Loads `mod_proxy_fcgi` if not loaded; created only if absent | Repo `:184-190`, CWP-gen `:133-139` | Established; shared by all FPM versions |
+| `/etc/monit.d/php-fpm85` | Monit check. CWP copies a template from `/usr/local/cwpsrv/htdocs/resources/conf/monit.d/php-fpm85` **only if `/etc/monit.d` exists**; the repo builder writes its own file and installs Monit | Repo `:207-258`, CWP-gen `:155-160` | Conflict; template existence [U] (O-12) |
+| `/etc/csf/csf.pignore` | `exe:/opt/alt/php-fpm85/usr/sbin/php-fpm` (CWP) plus `exe:…/usr/bin/php` (repo) | Repo `:264-291`, CWP-gen `:150-152` | Established |
+| `/usr/local/apache/logs/phpmail.log` | `mail.log` target in `php.ini` | Repo `:156`, CWP-gen `:84` | Established; ownership and writability by pool users [U] |
+| `/var/lib/mysql/mysql.sock` | Default MySQL socket compiled in | `8.5.ini` `[mysql-sock]` | Established; existence [U] (O-10) |
+
+## 2. Users, services and processes
+
+| Item | Contract | Status |
+| --- | --- | --- |
+| `cwpsvc` user and group | Exists on every CWP server; owner of `cwpsvc.sock`; FPM runs the `[cwpsvc]` pool as this user | Assumed by repo and CWP-gen; existence on snapshot 03 [U] (O-06) |
+| `php-fpm85.service` | Name `php-fpm<MAJOR><MINOR>`; enabled; started by CWP service management | Established. How CWP's service page discovers it [U] |
+| Master process command line | Monit matches `.*/opt/alt/php-fpm85/usr/etc/php-fpm.conf.*` (repo `:227`), so the unit must pass `--fpm-config …/php-fpm.conf` | Depends on upstream unit template [A]; verify in P05 |
+| Pool users | One pool per CWP account, running as that account | [A]; O-09 |
+| CWP panel PHP | Separate binary (seen: `/usr/local/cwp/php71/bin/php` in `history:sh/el9/php-build.sh:29`) and a separate panel FPM service | Must remain operational. Exact binary, service and linkage [U] (O-07) |
+
+## 3. `cwpsvc` pool differences
+
+| Directive | CWP-gen (`php-fpm-8.3.sh:101-125`) | Repo (`build-php-fpm85-el9.sh:161-173`) | Proposed |
+| --- | --- | --- | --- |
+| `listen`, `listen.owner/group`, `listen.mode = 0640`, `user`, `group` | present | present | keep |
+| `pm = ondemand`, `pm.max_children = 25`, `pm.process_idle_timeout = 15s` | present | present | keep |
+| `request_terminate_timeout` | `0s` | `0` | keep |
+| `listen.allowed_clients = 127.0.0.1` | present | **missing** | keep (ignored for Unix sockets, harmless) [A] |
+| `rlimit_files = 131073`, `rlimit_core = unlimited` | present | **missing** | restore |
+| `catch_workers_output = yes` | present | **missing** | restore |
+| `env[HOSTNAME]`, `env[TMP]`, `env[TMPDIR]`, `env[TEMP]`, `env[PATH]` | present | **missing** | restore; the panel may rely on `PATH` for shell-outs [A] |
+
+The new builder renders the CWP-gen variant from a template and never overwrites a pool that differs from the last rendered version without keeping a backup.
+
+## 4. Behavioural contracts
+
+| Area | What is known | Status |
+| --- | --- | --- |
+| Domain-specific PHP version selection | CWP lets a user/domain choose PHP-FPM 8.5 and then writes a pool into `users/` and a vhost that proxies to a socket in `var/sockets/` | Mechanism not in the repository [U]. Observe on a working server (O-09, O-11) and test on the VPS (AC-21) |
+| Apache `proxy_fcgi` integration | `mod_proxy_fcgi` loaded via `conf.d/php-fpm.conf`; vhosts use `SetHandler "proxy:unix:<socket>|fcgi://localhost"` style handlers | Loader established; handler format [U] (O-11) |
+| Nginx | CWP's nginx-php-fpm mode proxies to the same sockets | [U]; out of milestone-1 acceptance unless used on the target servers |
+| CWP PHP version discovery | How CWP decides that PHP-FPM 8.5 is "installed" and offers it for selection is **unknown**. Candidate signals: existence of `/opt/alt/php-fpm85/usr/sbin/php-fpm`, the unit file, or state under `/usr/local/cwp/.conf/php-fpm_conf/` | [U]. Do not fabricate files; observe (O-08, O-14) |
+| CWP configuration regeneration | CWP rewrites user pools and vhosts on account/domain changes. It may also rewrite `php-fpm.d` files it owns | [U]; the builder must treat `users/` as CWP-owned |
+| CWP nightly updates | Can overwrite files in `/usr/local/cwpsrv/htdocs/resources/conf/el9/php-fpm_selector/` (README; evidence: `php85.sh` changed between runs, F-01) | The builder must not read from that tree at all |
+| CWP service management | Uses `systemctl` on `php-fpm85` | [A]; AC-22 |
+| Monit | CWP copies a template if `/etc/monit.d` exists; the repo builder installs Monit itself | Builder writes `/etc/monit.d/php-fpm85` **only if Monit is installed**, never installs Monit, and runs `monit -t` before `monit reload` |
+| CSF/LFD | `csf.pignore` stops LFD process-tracking alerts for PHP binaries | Append idempotently; run `csf -r` **only when the file changed**; never touch `csf.conf`, `csf.allow`, SSH settings |
+| Logs | FPM master log `…/usr/var/log/php-fpm.log` [A]; per-pool logs per CWP template [U]; `phpmail.log` | Verify after install |
+| SELinux | CWP servers normally run with SELinux disabled [A] | O-15 |
+
+## 5. Ownership boundaries
+
+```mermaid
+flowchart LR
+    subgraph B["Builder-owned"]
+      BIN["usr/bin, usr/sbin, usr/lib/php/extensions, usr/include, builder php.d ini files"]
+      UNIT["php-fpm85.service"]
+      STATE["/var/lib/cwp-php-builder: manifests, backups, logs"]
+    end
+    subgraph S["Shared: merge, never blind overwrite"]
+      INI["usr/php/php.ini"]
+      CONF["usr/etc/php-fpm.conf, php-fpm.d/users.conf, php-fpm.d/cwpsvc.conf"]
+      PIGNORE["/etc/csf/csf.pignore"]
+      MONIT["/etc/monit.d/php-fpm85"]
+      APACHE["/usr/local/apache/conf.d/php-fpm.conf"]
+    end
+    subgraph C["CWP-owned: never written"]
+      USERS["usr/etc/php-fpm.d/users/*.conf"]
+      SOCK["usr/var/sockets/*.sock"]
+      CWPCONF["/usr/local/cwp, /usr/local/cwpsrv"]
+      VHOSTS["Apache and Nginx vhosts"]
+    end
+```
+
+## 6. Missing observations
+
+Each observation is one small read-only command. Run them **one at a time**; the result of each decides whether the next is still needed. Where a command reads production data, redact user names and domains before sharing.
+
+Priority: **P1** blocks Prompt 02/03 design, **P2** needed before the first VPS install, **P3** needed before production rollout.
+
+| ID | Pri | Where | Question | Why it matters | Command (read-only) | Expected output | Effect on architecture |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **O-03** | P1 | snapshot 03, then one production server | Does the dynamic linker search `/usr/local/lib*`, and which `libpcre2-8`/`libssl`/`libcrypto` does it know? | Defines the clean baseline for "no global library changes" and shows whether a fresh CWP already exposes `/usr/local/lib` (incident mechanism, transitive PCRE2 risk) | `grep -rH . /etc/ld.so.conf /etc/ld.so.conf.d/ ; ldconfig -p \| grep -E 'libpcre2-8\|libssl\.so\|libcrypto\.so'` | Clean EL9: only `include ld.so.conf.d/*.conf` plus RPM-owned files; libraries only in `/lib64`. A `/usr/local/lib` entry means CWP adds it | If present at baseline: AC-14 must also assert nothing new appears under `/usr/local/lib*`, and verify must check `ldd` resolution per artefact. Decides D-5 |
+| O-01 | P1 | snapshot 03 | Which build packages are already installed? | Sizes the OS-package phase and shows what CWP's installer pre-provides | `rpm -q gcc gcc-c++ make autoconf bison re2c libxml2-devel sqlite-devel openssl-devel libcurl-devel oniguruma-devel libicu-devel libzip-devel libsodium-devel libavif-devel uw-imap-devel ImageMagick-devel aspell-devel systemd-devel` | Mostly "is not installed" | Fixes the EL9 package profile; confirms F-04 |
+| O-04 | P1 | snapshot 03 | Which enabled repositories provide the required packages, and from where would `uw-imap-devel` come? | Repository enablement and trust; only unresolved package source | `dnf -C -q repoquery --qf '%{name}-%{evr} %{repoid}' uw-imap-devel libavif-devel libsodium-devel oniguruma-devel libtidy-devel re2c ImageMagick-devel aspell-devel libargon2-devel` (`-C` uses cache only; drop `-C` if the cache is empty, which only refreshes metadata) | One line per available package with repo id; nothing for `uw-imap-devel` if no third-party repo is configured | Decides whether c-client becomes a class-B private dependency (D-1) |
+| O-02 | P1 | snapshot 03; production server | Does generated CWP build state exist on a fresh install, and what format is `php85_pre.conf` on production? | F-02, F-03 | Snapshot: `ls -la /usr/local/cwp/.conf/php-fpm_conf/ 2>&1`. Production: `cat -A /usr/local/cwp/.conf/php-fpm_conf/php85_pre.conf` | Snapshot: missing or empty. Production: one line, `sh …;` separated, `$` only at the end | Confirms F-02 and that the builder needs no CWP-generated input |
+| O-07 | P1 | snapshot 03 | Which PHP does the CWP panel use and how is it linked? | The panel must stay operational; it is the second victim of a global PCRE2/OpenSSL change | `systemctl list-units --type=service --all \| grep -iE 'php\|cwp'` then `ldd /usr/local/cwp/php71/bin/php \| grep -E 'pcre\|ssl\|crypto'` | `cwpsrv`, `cwp-phpfpm` (names [U]); panel PHP linked against system or `/usr/local/cwp` libraries | Defines AC-20 health check and the libraries that must not change |
+| O-06 | P2 | snapshot 03 | Do `cwpsvc` user and group exist? | `[cwpsvc]` pool fails to start otherwise | `getent passwd cwpsvc; getent group cwpsvc` | One line each | Preflight check vs. hard failure |
+| O-12 | P2 | snapshot 03 | Does CWP ship a Monit template for php-fpm85, and is Monit installed? | Monit contract conflict | `ls -l /usr/local/cwpsrv/htdocs/resources/conf/monit.d/ 2>&1 \| grep -i php; rpm -q monit` | Template list; Monit installed or not | Use CWP template content as reference vs. own template |
+| O-18 | P2 | snapshot 03 | Is `/tmp` or `/var/tmp` mounted `noexec`, and how much space is free? | `configure` and `phpize` execute scripts in the workspace; disk for sources, build and backups | `findmnt -no TARGET,OPTIONS /tmp /var/tmp; df -h / /opt /usr/local /var` | Mount options; free space ≥ 5 GB | Workspace location (`/var/lib/cwp-php-builder/work`) and preflight thresholds |
+| O-08 | P2 | production server | What does a working php-fpm85 tree look like (owners, modes, extra files)? | Exact layout and permissions to reproduce, and any CWP-written registration files | `find /opt/alt/php-fpm85/usr/etc /opt/alt/php-fpm85/usr/var /opt/alt/php-fpm85/usr/php -maxdepth 2 -printf '%M %u:%g %p\n'` | Pools under `users/`, sockets owned by users, `php.d/*.ini` | Template for render phase; backup scope |
+| O-09 | P2 | production server | What does a CWP-written user pool contain? | Socket naming, user, includes that the builder must keep working | `sed -n '1,40p' "$(ls /opt/alt/php-fpm85/usr/etc/php-fpm.d/users/*.conf \| head -1)"` (redact names) | `[user]` pool, `listen = …/var/sockets/<user>.sock` [A] | Confirms socket path contract and preserved directories |
+| O-11 | P2 | production server | How do vhosts reference PHP-FPM sockets? | Apache `proxy_fcgi` contract | `grep -rhoE 'proxy:unix:[^"|]+' /usr/local/apache/conf.d/vhosts/ \| sort -u \| head -5` | `proxy:unix:/opt/alt/php-fpm85/usr/var/sockets/<user>.sock` | Confirms that sockets are the only coupling between CWP vhosts and the builder |
+| O-14 | P2 | production server | Where does CWP record that PHP-FPM 8.5 exists? | Version discovery; must not fabricate registration | `grep -rlE 'php-fpm85\|8\.5\.1[0-9]' /usr/local/cwp/.conf/ 2>/dev/null \| head` | Generated conf files, possibly a version/state file | If only the selector files reference it, discovery is probably filesystem/unit based [U]; confirm by VPS test AC-21 |
+| O-15 | P3 | snapshot 03 | SELinux mode? | Socket labels and `ldd` behaviour | `getenforce` | `Disabled` | If enforcing, add labelling to scope |
+| O-10 | P3 | snapshot 03 | Does the compiled-in MySQL socket path exist? | mysqli/pdo_mysql default socket | `ls -l /var/lib/mysql/mysql.sock` | Socket owned by `mysql` | Keep or change `--with-mysql-sock` |
+| O-05 | P3 | production server | Are RPM-owned libavif files intact? | F-06: source build into `/usr` | `rpm -V libavif libavif-devel` | No output if intact | If modified, document a production clean-up step (outside builder scope) |
+| O-13 | P3 | production server | Does CWP's UI edit `php.ini` of php-fpm85 after installation? | Merge strategy for `php.ini` | `rpm -qf /opt/alt/php-fpm85/usr/php/php.ini 2>&1; stat -c '%y' /opt/alt/php-fpm85/usr/php/php.ini` | Not owned by any package; mtime later than last build if the UI edits it | Decides whether `php.ini` is "shared, merge" or "builder-owned" |
+| O-16 | P3 | production server | What does the production unit look like? | Type, PIDFile, command line used by Monit | `systemctl cat php-fpm85` | Upstream template with prefix substituted | Template for unit rendering |
+
+**Single most important next command** (snapshot `03-cwppro-clean-firewall`, read-only): **O-03**
+
+```bash
+grep -rH . /etc/ld.so.conf /etc/ld.so.conf.d/ ; ldconfig -p | grep -E 'libpcre2-8|libssl\.so|libcrypto\.so'
+```

@@ -1,0 +1,118 @@
+# Acceptance criteria: milestone 1 (EL9 / PHP 8.5.14)
+
+Milestone 1 is accepted when every **required** criterion below passes on a VPS restored from snapshot `03-cwppro-clean-firewall`, using a tagged builder commit, with evidence stored as described in [el9-integration.md](el9-integration.md). Presence of an extension in `php -m` is never sufficient: each extension criterion has a functional check.
+
+Architecture references: [standalone-builder.md](../architecture/standalone-builder.md). Finding IDs (F-xx): [repository-audit.md](../architecture/repository-audit.md).
+
+## 1. Test levels
+
+| Level | Name | Runs where | Tooling | What it proves |
+| --- | --- | --- | --- | --- |
+| L1 | Static analysis | Local, any Linux | `bash -n`, ShellCheck (`-S style`, `-x`), `shfmt -d`, grep-based policy checks | Syntax, quoting, forbidden patterns (`curl -k`, `http://`, `ldconfig`, `/usr/local/lib`, `eval`, `LD_LIBRARY_PATH`, references to `/usr/local/cwp/.conf` or the CWP hook tree) |
+| L2 | Unit | Local, unprivileged | Bats-core with `bats-support`/`bats-assert` vendored as Git submodules or pinned tarballs | Pure functions: profile validation, support matrix, version parsing, job calculation, configure line assembly, manifest comparison, ini merge decisions, template rendering, `phpize` relocation |
+| L3 | Fixture | Local, unprivileged, temporary root | Bats + fake `os-release`, fake `rpm`/`dnf`/`systemctl` shims on `PATH`, fake `phpize`/`php-config`, temp directories | Phase contracts without root: plan output, preflight decisions, activation/rollback file moves on a fake prefix, merge policy on sample configs, exit codes |
+| L4 | Disposable build | Local container or VM with AlmaLinux 9 (no CWP) | Podman/Docker `almalinux:9` | `fetch` + `build` + stage tests (no activation): PHP compiles with the profile, extensions load, PCRE JIT and OpenSSL checks. Catches package-list gaps early |
+| L5 | Clean CWP install | VPS from snapshot 03 | `tests/integration/` scripts run by the operator | AC-01…AC-25, AC-27…AC-29, AC-32 |
+| L6 | Upgrade | VPS from snapshot 03 with a CWP-built php-fpm85, and with a previous builder release | same | AC-26, AC-30, AC-33 |
+| L7 | Failure injection | VPS | Environment switches understood only by the test build (`CPB_TEST_FAIL_AT=<phase>`), corrupted cache entries, a broken template | AC-31, AC-34 |
+| L8 | Functional PHP | Stage (L4) and live (L5) | `tests/integration/php/*.php`, each prints `OK <name>` or fails with a reason | AC-04…AC-13, AC-16…AC-19, AC-24, AC-25, AC-27, AC-28 |
+| L9 | CWP compatibility | VPS | Manual UI steps with a checklist + scripted HTTP checks | AC-20…AC-22, AC-26, AC-29, AC-36 |
+| L10 | Incident regression | L3 and L5 | Dedicated tests | AC-08, AC-09, AC-14, AC-37 |
+
+### 1.1 Tool evaluation
+
+| Tool | Decision | Reason |
+| --- | --- | --- |
+| ShellCheck | Adopt, pinned version, zero findings required | Catches the classes of bugs seen in the audit (unquoted globs, `cd` without check, ignored exit codes) |
+| Bats-core | Adopt for L2/L3 | Bash-native, no runtime beyond Bash, TAP output, simple mocking through `PATH` shims |
+| shfmt | Adopt in check mode | Consistent formatting reduces diff noise in reviews |
+| shellspec | Not adopted | More features than needed; Bats is enough |
+| Molecule/Ansible/Testinfra | Not adopted | Adds a Python stack the servers do not need |
+
+### 1.2 Local vs. VPS
+
+- **Local** (no server, no root): L1, L2, L3, and L4 if a container runtime is available. These are the TDD loop of every prompt.
+- **VPS only**: L5–L7, L9 and the live part of L8. Run by the operator; the assistant never connects to the VPS.
+- No test requires a production server. Production observations (cwp-compatibility §6) are inputs to design, not tests.
+
+### 1.3 CI
+
+GitHub Actions, if added, uses **only** `on: workflow_dispatch`, runs L1–L3 (and optionally L4 in a container), and has no secrets and no deployment steps. No `push`, `pull_request` or `schedule` triggers.
+
+## 2. Criteria
+
+Legend: **Req** = required for milestone 1; **Cond** = required if the stated condition holds. "Stage" = checked against the staged tree before activation; "Live" = checked after activation.
+
+### 2.1 Starting conditions and inputs
+
+| ID | Criterion | Pass condition | Verification | Level |
+| --- | --- | --- | --- | --- |
+| AC-01 | Installs from snapshot 03 | Run starts on a VPS restored from `03-cwppro-clean-firewall`; `/opt/alt/php-fpm85` does not exist before the run; run exits 0 | Baseline capture shows prefix absent; run log; exit code | L5 |
+| AC-02 | No generated CWP build configuration required | `/usr/local/cwp/.conf/php-fpm_conf/php85*.conf` absent before and after the run; builder source contains no reference to `/usr/local/cwp/.conf` or `/usr/local/cwpsrv/htdocs/resources/conf` | Baseline listing; L1 policy grep | L1, L5 |
+| AC-03 | No dependency on an existing PHP 8.5 toolchain | Until `activate`, the builder executes no binary under `/opt/alt/php-fpm85/usr`; all `phpize`/`php-config`/`php` invocations point into `work/` | L3 test asserting every recorded `run` command path; on the VPS, AC-01 (prefix absent at start) covers the fresh case | L3 |
+| AC-04 | Requested version | CLI `PHP_VERSION === "8.5.14"`, `PHP_ZTS === 0`; FPM request returns the same version and `PHP_SAPI === "fpm-fcgi"` | `php -r`; FastCGI request via `cgi-fcgi` to `cwpsvc.sock` (test tool installed by the harness, not the builder) | L8 Stage+Live |
+| AC-05 | Working CLI | `php -v` exit 0; `php -m` exit 0 with empty stderr (no startup warnings) | Command capture | L8 Stage+Live |
+| AC-06 | Working PHP-FPM | `php-fpm85` active; `cwpsvc.sock` exists, owner `cwpsvc:cwpsvc`, mode `0640`; a FastCGI request to it returns HTTP 200 with the expected body | `systemctl is-active`; `stat`; `cgi-fcgi` | L5 |
+
+### 2.2 Libraries and isolation
+
+| ID | Criterion | Pass condition | Verification | Level |
+| --- | --- | --- | --- | --- |
+| AC-07 | System OpenSSL 3 at compile time and runtime | `OPENSSL_VERSION_TEXT` starts with `OpenSSL 3.` and equals the major/minor of `rpm -q openssl-libs`; `ldd` of `php`, `php-fpm` and every extension resolves `libssl`/`libcrypto` to `/lib64` files owned by `openssl-libs`; no resolved path contains `opensslso`, `ssls` or `/usr/local`; a TLS handshake with a local `openssl s_server` succeeds | `php -r`; `ldd` + `rpm -qf`; scripted TLS test | L8 Stage+Live |
+| AC-08 | Bundled PCRE2 with working JIT | `php -i` shows `PCRE JIT Support => enabled`; `PCRE_VERSION` equals the version bundled in 8.5.14; `readelf -d` of `php` and `php-fpm` has **no** `NEEDED libpcre2-8`; a JIT-dependent workload (`preg_match` over 1 MB with `pcre.jit=1`) returns a match and `preg_last_error() === PREG_NO_ERROR` | `php -i`; `readelf`; test script | L8, L10 |
+| AC-09 | No builder-installed global PCRE2 | The set of `libpcre2*` files under `/usr/local`, `/usr/lib64`, `/lib64` is identical before and after the run; every one under `/usr/lib64` is RPM-owned | Before/after `find` + `rpm -qf` | L10 |
+| AC-14 | No unintended global library changes | Before/after identical: `/etc/ld.so.conf`, `/etc/ld.so.conf.d/*`, `ldconfig -p` output, file list and hashes under `/usr/local/lib`, `/usr/local/lib64`, `/usr/local/include`, `/usr/local/bin`; every `DT_NEEDED` of every builder artefact resolves to an RPM-owned file; `LD_DEBUG=libs php -v` loads nothing from `/usr/local` | Snapshot diff; `ldd`/`rpm -qf` loop; `LD_DEBUG` | L10, L5 |
+| AC-15 | Write scope respected | `rpm -Va` output identical before and after (no RPM-owned file modified); filesystem diff outside `/proc /sys /run /tmp /var/tmp /var/log /var/cache /var/lib/dnf /var/lib/rpm` shows changes only in the allowed list of the architecture §6 plus newly installed RPM files | Snapshot diff tool in the harness | L5 |
+
+### 2.3 Extensions (functional, not just loaded)
+
+| ID | Criterion | Pass condition | Verification | Level |
+| --- | --- | --- | --- | --- |
+| AC-10 | GD with AVIF, JPEG, PNG, WebP | `gd_info()` reports AVIF, JPEG, PNG, WebP support; for each format: create 16×16 truecolor image, write, read back, size and a sampled pixel match within codec tolerance | `tests/integration/php/gd.php` | L8 |
+| AC-11 | IMAP | `phpversion('imap') === '1.1.2'` (or the pinned version); `imap_rfc822_parse_adrlist`, `imap_utf7_encode/decode`, `imap_mime_header_decode` return expected values; **Cond** (Dovecot reachable on the VPS): `imap_open` to `{127.0.0.1:993/imap/ssl/novalidate-cert}` with a disposable test account lists `INBOX` | test script | L8 |
+| AC-12 | Redis extension | Pinned version loaded; against a temporary `redis-server` started by the harness on a Unix socket: `set/get/expire/incr`, pipeline and a Laravel-style `serialize` round-trip succeed | test script | L8 |
+| AC-13 | Imagick | Pinned version loaded; `Imagick::queryFormats()` includes PNG, JPEG and WEBP; resize + format conversion PNG→JPEG→WEBP succeeds; `Imagick::getVersion()` matches the installed ImageMagick RPM major | test script | L8 |
+| AC-16 | Memcache | **Req unless Q-01 grants an exception**: pinned PECL memcache loaded; `set/get/delete` against a temporary `memcached` started by the harness | test script | L8 |
+| AC-17 | APCu | CLI with `apc.enable_cli=1`: `apcu_store/fetch/inc` work; FPM: a value stored in request 1 is fetched in request 2 of the same pool | test script + two FastCGI requests | L8 |
+| AC-18 | Sodium and Argon2 | `sodium_crypto_secretbox` round-trip; `sodium_crypto_sign_detached` verify; `password_hash(..., PASSWORD_ARGON2ID)` + `password_verify` succeed | test script | L8 |
+| AC-19 | OPcache with PHP 8.5 semantics | `php -n -m` lists `Zend OPcache` (built in); no ini file contains `zend_extension=…opcache`; in an FPM request `opcache_get_status(false)['opcache_enabled'] === true`; no startup warning | `grep -r`; FastCGI request | L8 |
+| AC-24 | MySQLnd, PDO MySQL, MySQLi | `mysqli_get_client_info()` contains `mysqlnd`; against the local MariaDB with a disposable test database: PDO prepared insert/select round-trip, MySQLi prepared statement round-trip, connection over the default socket | test script | L8 |
+| AC-25 | Intl, ZIP, mbstring | `NumberFormatter('hu_HU')` formats `1234.5` as expected; `Collator` sorts Hungarian accented words; `ZipArchive` create → add → reopen → extract round-trip; `mb_strtoupper('árvíztűrő tükörfúrógép')` correct; `mb_regex_encoding()` usable | test script | L8 |
+| AC-27 | Process control for Laravel workers | CLI: `pcntl_async_signals(true)`; a forked child receives `SIGTERM`, runs its handler and exits with the expected code; `posix_getpid`, `posix_kill`, `pcntl_waitpid` behave; `proc_open` available | test script | L8 |
+| AC-28 | PSpell | **Cond** (pspell in the selected profile, Q-07): loaded; with `aspell-en` installed by the harness, `pspell_check` accepts "house" and rejects "hhouse" | test script | L8 |
+
+### 2.4 Service, configuration and CWP integration
+
+| ID | Criterion | Pass condition | Verification | Level |
+| --- | --- | --- | --- | --- |
+| AC-20 | CWP panel PHP stays operational | Before, during (sampled every 5 s by the harness) and after the run: the panel login page answers 200 on the panel HTTPS port; the panel PHP binary (identified by O-07) runs `-v` successfully; its `ldd` output is identical before/after | Harness sampler; command capture | L9 |
+| AC-21 | User and domain PHP selection | In the CWP UI, a disposable test account/domain is switched to PHP-FPM 8.5; a request to the domain returns `PHP_VERSION 8.5.14`, `fpm-fcgi`, and the process user equals the account; switching back to another handler works | Manual checklist + scripted HTTP check | L9 |
+| AC-22 | Valid systemd service | `systemd-analyze verify php-fpm85.service` clean; enabled; `systemctl restart` and `reload` succeed; unit reaches `active (running)` only after FPM is ready (`Type=notify` if `--with-fpm-systemd` is adopted); CWP's service page can restart it | `systemctl`, `systemd-analyze`, manual UI step | L5, L9 |
+| AC-23 | Valid FPM configuration | `php-fpm -t` exits 0 for the live config; `cwpsvc.conf` matches the CWP-gen contract (cwp-compatibility §3) | command; template diff | L5 |
+| AC-29 | Firewall and SSH unharmed | Hashes of `/etc/csf/csf.conf`, `csf.allow`, `csf.deny`, `/etc/ssh/sshd_config`, `/etc/ssh/sshd_config.d/*` unchanged; `csf.pignore` differs only by the allowed `exe:` lines, each present exactly once; `sshd` active; a new SSH session succeeds after the run; LFD active | Snapshot diff; operator SSH | L5 |
+| AC-36 | Monit integration | **Cond** (Monit installed): `/etc/monit.d/php-fpm85` exists, `monit -t` passes, `monit summary` shows the check as OK; if Monit is not installed, it is still not installed after the run | commands | L9 |
+
+### 2.5 Lifecycle and robustness
+
+| ID | Criterion | Pass condition | Verification | Level |
+| --- | --- | --- | --- | --- |
+| AC-26 | Upgrade of an existing installation | Starting from a CWP-selector-built php-fpm85 (created on a 03 clone) and from a previous builder release: after the run all `users/*.conf` are byte-identical, `php.ini` is unchanged (policy §5.4), all user sockets reappear, domains answer, interruption of FastCGI service ≤ 10 s measured by the sampler | Harness diff + sampler | L6 |
+| AC-30 | Repeatable result | A second `install` with identical inputs exits 0 as a no-op: no file under the write scope changes (hash diff empty), `ActiveEnterTimestamp` of `php-fpm85` unchanged, `csf -r` not executed | Snapshot diff; `systemctl show` | L6 |
+| AC-31 | Failure does not destroy a working installation | For each injected failure — bad sha256, configure error, compile error, required extension build failure, extension load failure, candidate `php-fpm -t` failure, failure after restart — the run exits with the documented code, live PHP version and file hashes equal the pre-run state (or are restored), `php-fpm85` is active, and the log names the phase | L7 matrix | L7, L3 |
+| AC-32 | Works after reboot | After `reboot`: `php-fpm85` active, `cwpsvc.sock` present, AC-04/05/06/19/20 smoke passes, no failed units related to PHP | Harness after reboot | L5 |
+| AC-33 | Rollback | `rollback 8.5` restores the previous tree, verify passes, version equals previous | command + verify | L6 |
+| AC-34 | Exclusive execution | A second concurrent run exits 6 immediately without side effects | L3 with `flock` on a temp dir; L7 on the VPS | L3, L7 |
+| AC-35 | Diagnostics | Each run produces `logs/<run-id>.log` with phase banners, the resolved plan, the configure line, all external command output and a final status line; no credentials appear | Log inspection; L3 test on log format | L3, L5 |
+| AC-37 | Incident regression | With a deliberately planted non-JIT `libpcre2-8.so.0` in `/usr/local/lib` and `/usr/local/lib` added to the linker path **on a disposable VPS clone only**: the new PHP CLI and FPM still start and AC-08 passes; the test reports whether any transitive library (e.g. `libselinux`) loads the planted copy | L10 scenario on a throw-away clone, never on 03 itself | L10 |
+
+## 3. Evidence
+
+Every VPS run stores, under `tests/results/<date>-<run-id>/` on the operator's machine (not committed if it contains host data):
+
+- builder log, exit code, builder commit, manifest;
+- baseline and post-run snapshots (package list, `rpm -Va`, linker state, file hashes of the watched paths);
+- functional test output (`OK <name>` lines);
+- sampler output for AC-20/AC-26;
+- the completed manual checklist for AC-21/AC-22/AC-36.
+
+A criterion is "passed" only with stored evidence from a run on a freshly restored snapshot.

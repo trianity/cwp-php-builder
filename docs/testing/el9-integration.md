@@ -1,0 +1,100 @@
+# EL9 integration testing on the disposable VPS
+
+This document covers test levels L5–L7, L9 and the live part of L8 from [acceptance-criteria.md](acceptance-criteria.md). Local levels (L1–L4) need no server.
+
+## 1. Ground rules
+
+- The **operator** restores snapshots and runs every command on the VPS. The assistant prepares scripts and reads results the operator chooses to share; it never connects to the VPS and holds no credentials.
+- Snapshot `03-cwppro-clean-firewall` is the official baseline and is **never modified in place**: every scenario starts with a restore, and destructive scenarios (AC-37) run only on a disposable restore that is discarded afterwards.
+- Test tooling that is not part of the builder (`fcgi` for `cgi-fcgi`, `redis`, `memcached`, `aspell-en`, a test MariaDB user, a test CWP account) is installed by the **harness after** the baseline capture and is listed in the evidence, so it is never mistaken for a builder side effect.
+- One diagnostic step at a time. The harness is a set of small scripts, each with one purpose, not one large diagnostic script.
+
+## 2. Resources
+
+| Resource | VPS | Consequence |
+| --- | --- | --- |
+| CPU | 4 vCPU | `-j4` default; PHP 8.5 full build expected in the tens of minutes [A]; measure on the first run |
+| RAM | 8 GB | Job formula in the architecture §6; OOM evidence from a past 8.3 build (F-17) means the harness records `dmesg` OOM lines |
+| Disk | 50 GB | Source + build tree ≈ 2–3 GB [A], one previous installation kept, cache; preflight requires ≥ 5 GB free |
+| Network | Public IPv4, firewall | Downloads only from php.net, PECL, GitHub and the OS mirrors; no inbound test traffic needed except the operator's SSH and browser for the CWP UI |
+
+## 3. Snapshots and scenarios
+
+```mermaid
+flowchart TD
+    S3[(03-cwppro-clean-firewall)] --> R1[restore] --> T1[T1 clean install]
+    T1 --> T2[T2 repeat run no-op]
+    T2 --> T5[T5 reboot]
+    T5 --> T6[T6 builder-to-builder upgrade + rollback]
+    S3 --> R2[restore] --> L0[create legacy state: CWP selector builds php-fpm85] --> T3[T3 takeover upgrade from CWP build]
+    S3 --> R3[restore] --> T4[T4 failure injection matrix]
+    S3 --> R4[restore, discard after] --> T7[T7 incident regression AC-37]
+    S2[(02-clean-cwp)] -. optional .-> T8[T8 install without CSF, Monit absent paths]
+    S1[(01-clean-el9)] -. not used for acceptance .-> T9[T9 builder refuses: CWP not present]
+```
+
+| Scenario | Start | Steps | Criteria |
+| --- | --- | --- | --- |
+| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions (O-01, O-03, O-04, O-06, O-07, O-12, O-18) | input to P03 |
+| T1 Clean install | fresh 03 | baseline → `./build.sh check 8.5.14` → `./build.sh install 8.5.14` → after-capture → functional tests → CWP UI checklist | AC-01…AC-25, AC-27…AC-29, AC-35, AC-36 |
+| T2 Repeat | after T1 | `./build.sh install 8.5.14` again → after-capture | AC-30 |
+| T3 Takeover | fresh 03 + CWP selector build of php-fpm85 via the CWP UI (the old "step 1") | create a test account on 8.5, record pools, then run the builder | AC-26, AC-14 (shows what the legacy build changed vs. what the builder changes) |
+| T4 Failure injection | fresh 03, or after T1 for post-activation faults | one run per fault (§5) | AC-31, AC-34 |
+| T5 Reboot | after T2 | `reboot` → smoke | AC-32 |
+| T6 Upgrade and rollback | after T5 | install a second pinned patch version (or the same version with `--force`), then `rollback 8.5` | AC-26 (builder→builder), AC-33 |
+| T7 Incident regression | disposable restore of 03 | plant non-JIT PCRE2 in `/usr/local/lib` + linker entry, run smoke and AC-08 | AC-37 |
+| T8 Optional | 02-clean-cwp | install without CSF configured | integration branches of AC-29/AC-36 |
+| T9 Optional | 01-clean-el9 | `check` must refuse with "CWP not detected" | preflight behaviour |
+
+The first VPS session (V1) is **T0 only**: it answers the P1 observations before any installation code runs on the VPS.
+
+## 4. Harness design
+
+Directory `tests/integration/` (built in roadmap P09), every script read-only unless its name says otherwise:
+
+| Script | Purpose | Writes |
+| --- | --- | --- |
+| `capture-state.sh <label>` | `rpm -qa` sorted, `rpm -Va`, `/etc/ld.so.conf*`, `ldconfig -p`, hashes of watched paths (`/usr/local/{lib,lib64,include,bin}`, `/etc/csf`, `/etc/ssh`, `/etc/monit.d`, `/usr/lib/systemd/system/php-fpm*`, `/opt/alt`), `systemctl list-units --failed`, `ss -xlp` PHP sockets, panel PHP `ldd` | `results/<label>/` only |
+| `diff-state.sh <a> <b>` | Diff two captures; classify each difference as allowed (architecture §6), harness-installed or **violation** | stdout |
+| `sampler.sh start/stop` | Every 5 s: panel HTTPS status, FastCGI ping to `cwpsvc.sock`, test domain HTTP status | `results/<label>/sampler.log` |
+| `install-test-tools.sh` (writes) | Installs `fcgi`, `redis`, `memcached`, `aspell-en` after the baseline; records versions | RPMs, `results/` |
+| `php-functional.sh <php-binary>` | Runs `php/*.php` checks with the given binary; used for stage and live | stdout |
+| `fpm-request.sh <socket> <script>` | One FastCGI request via `cgi-fcgi` | stdout |
+| `cwp-checklist.md` | Manual UI steps for AC-21/22/36 with result fields | — |
+
+Results stay on the operator's machine; only redacted summaries are shared or committed.
+
+## 5. Failure-injection matrix (T4)
+
+Injection uses switches that exist only for tests (`CPB_TEST_FAIL_AT=<phase>`) plus real faults where cheap.
+
+| Fault | How | Expected exit | Expected state |
+| --- | --- | --- | --- |
+| Corrupt cached tarball | Flip one byte in `cache/<sha256>` | 3 | Entry deleted, nothing live changed |
+| Wrong pinned checksum | Test profile with wrong sha256 | 3 | No extraction happened |
+| Missing package | Test profile lists a non-existent RPM | 2 | Nothing installed beyond dnf's atomic transaction |
+| Configure failure | `CPB_TEST_FAIL_AT=configure` | 3 | Live untouched |
+| Compile OOM | `--jobs 64` with a memory limit via `systemd-run -p MemoryMax=1G` | 3 | Live untouched; log suggests lower `--jobs` |
+| Required extension build failure | `CPB_TEST_FAIL_AT=ext:redis` | 3 | Live untouched |
+| Extension load failure | Test profile with a bad `extension` ini line | 3 | Stage verify fails; live untouched |
+| Candidate config error | Template with invalid directive | 3 | Candidate deleted; live untouched |
+| Post-restart failure | `CPB_TEST_FAIL_AT=live_verify` | 4 | Previous tree restored, service active, version unchanged |
+| Kill during activation | `kill -9` between the two renames (test hook pauses there) | n/a | Next run refuses with recovery instructions (exit 2); documented manual recovery works |
+| Concurrent run | Start a second run while the first holds the lock | 6 | No side effects |
+
+## 6. Order of first VPS sessions
+
+| Session | Restore | Purpose | Prerequisite prompt |
+| --- | --- | --- | --- |
+| V1 | 03 | T0 baseline answers (O-03 first, then O-01, O-04, O-07, O-06, O-12, O-18) | none (can start now) |
+| V2 | 03 | `plan` and `check` only (read-only phases) | P04 |
+| V3 | 03 | `build` only: staging + stage tests, no activation | P08 |
+| V4 | 03 | T1 full install | P11 |
+| V5 | 03 | T2, T5, T6 | P11 |
+| V6 | 03 + legacy | T3 | P11 |
+| V7 | 03 | T4 matrix | P12 |
+| V8 | disposable 03 | T7 | P12 |
+
+## 7. Exit criteria for milestone 1
+
+All required criteria in [acceptance-criteria.md](acceptance-criteria.md) pass in sessions V4–V8 with stored evidence, every `diff-state.sh` run reports zero violations, and Q-01 (memcache) has a recorded outcome. This does not by itself establish production readiness; the production rollout plan is a later milestone.
