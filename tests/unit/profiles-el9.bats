@@ -562,3 +562,23 @@ expect_real_profile_error() {
     run grep -E '0777|\b777\b' "${CPB_REPO_ROOT}/profiles/php/8.5.sh"
     assert_failure
 }
+
+@test "el9: O-05 confirms AVIF build input contamination without versions" {
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-05 +production EL9 host: rpm -V libavif-devel reports RPM-owned headers, pkg-config and CMake metadata and the development symlink modified.*older ABI.*original runtime library intact.*more providers share a SONAME.*not attributed'
+    plan_8514
+    run section 'Outstanding observations'
+    refute_line --regexp '^  O-05 '
+    run grep -E '1\.1\.1-3|0\.11\.1|so\.1[56]' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
+    assert_failure
+}
+
+@test "el9: O-15 records SELinux disabled on the test server only" {
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-15 +test server only: SELinux disabled; not generalized; detected at run time'
+    plan_8514
+    run section 'Outstanding observations'
+    assert_output '  none'
+}

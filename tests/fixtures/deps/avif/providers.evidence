@@ -1,0 +1,14 @@
+# Synthetic, scenario "multiple different binaries sharing a SONAME": the
+# distribution file and a private copy have the same SONAME and file name
+# but different content (digests are labelled placeholders for the fixture,
+# not real values). SONAME and path pattern cannot decide which is valid;
+# the owner and the digest do.
+a.path=/usr/lib64/libavif.so.16.1.1
+a.soname=libavif.so.16
+a.owner=libavif
+a.sha256=fixture-digest-a
+b.path=/opt/php-build-deps/lib64/libavif.so.16.1.1
+b.soname=libavif.so.16
+b.owner=-
+b.sha256=fixture-digest-b
+verdict=ambiguous-provider

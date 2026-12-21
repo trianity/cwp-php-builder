@@ -200,7 +200,8 @@ _cpb_plan_assurance() {
     printf 'Dependency assurance (approved: D-PCRE-01 to D-PCRE-05)\n'
     _cpb_kv 'PHP PCRE2' 'bundled, JIT required; external PCRE2 selection rejected; a transitive system PCRE2 is classified separately (D-PCRE-01)'
     _cpb_kv 'host state' 'vendor and system PCRE2, the linker configuration, vendor symlinks, unrelated headers, vendor libraries and the panel PHP are never modified; vendor repair and build hooks never run (D-PCRE-02)'
-    _cpb_kv isolation 'sanitized environment plus controlled header, pkg-config, configure, link and runtime resolution; mechanism pending (D-11, P05) (D-PCRE-03)'
+    _cpb_kv isolation 'sanitized environment plus controlled header, pkg-config, configure, link and runtime resolution; mechanism pending (D-11, P05: verified search paths, provider allowlists or an isolated EL9 build root such as Mock; none mandatory yet) (D-PCRE-03)'
+    _cpb_kv 'input integrity' 'rpm -V of every selected build input: headers, pkg-config and CMake metadata, symlinks and library files; pre-existing differences kept apart from builder changes; a contaminated input is rejected or replaced by an independently verified isolated alternative; RPMs are never repaired (F-21)'
     _cpb_kv 'four-phase checks' "${names[*]:-none} (D-PCRE-04)"
     _cpb_kv compatibility 'per dependency: provenance and capabilities, not exact patch equality (D-PCRE-04)'
     _cpb_kv 'finding classes' 'host inconsistency, unrelated vendor dependency, unexpected candidate dependency, unverified required dependency, confirmed candidate incompatibility (D-PCRE-05)'
@@ -264,6 +265,7 @@ _cpb_plan_locations() {
     _cpb_kv filesystems 'inspected by check (P04) at the nearest existing parent of a missing path, never assumed: mount identity, type, free space and inodes, read-only, noexec, quotas, SELinux, parent ownership and permissions, symlink safety'
     _cpb_kv storage 'peak need computed per filesystem by check (P04), shared mounts counted once'
     _cpb_kv activation 'candidate and previous trees stay on the filesystem of the live prefix; rename only, never a cross-filesystem copy'
+    _cpb_kv SELinux 'mode detected by check (P04): Disabled, Permissive or Enforcing; never disabled or weakened; contexts preserved in staging, activation and rollback; Enforcing compatibility untested'
     _cpb_kv 'pre-operation state' 'recorded before every operation; never promoted to last known good'
     _cpb_kv 'last known good' 'a validated, activated build id with its verification evidence; rollback results are verified, incomplete recovery is reported'
     printf '\n'

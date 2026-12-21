@@ -1,0 +1,8 @@
+# Synthetic, scenario "modified RPM-owned metadata": rpm -V libavif-devel
+# before a run. Five RPM-owned build inputs differ; none was changed by the
+# builder, so the same list is expected after a run.
+S.5....T.  c /usr/include/avif/avif.h
+S.5....T.    /usr/lib64/cmake/libavif/libavif-config-version.cmake
+S.5....T.    /usr/lib64/cmake/libavif/libavif-config.cmake
+....L....    /usr/lib64/libavif.so
+S.5....T.    /usr/lib64/pkgconfig/libavif.pc

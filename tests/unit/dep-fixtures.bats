@@ -73,3 +73,26 @@ field() { awk -F= -v k="$2" '$0 !~ /^#/ && $1 == k { sub(/^[^=]*=/, ""); print }
     [[ "$(field "${f}" pcre.functional)" == ok ]]
     [[ "$(field "${f}" verdict)" == not-pcre2 ]]
 }
+
+@test "dependency fixtures: AVIF, RPM version B with headers and metadata of version A" {
+    local f="${FIX}/avif/libavif.evidence"
+    [[ "$(field "${f}" rpm.version)" == B && "$(field "${f}" header.version)" == A ]]
+    [[ "$(field "${f}" metadata.version)" == A ]]
+    run grep -cE '^(S\.5|\.\.\.\.L)' "${FIX}/avif/rpm-verify.before"
+    assert_output 5
+    [[ "$(field "${f}" verdict)" == violation ]]
+}
+
+@test "dependency fixtures: AVIF development symlink points at an older ABI, runtime intact" {
+    local f="${FIX}/avif/libavif.evidence"
+    [[ "$(field "${f}" link.devsymlink.abi)" == 15 && "$(field "${f}" link.devsymlink.expected.abi)" == 16 ]]
+    [[ "$(field "${f}" runtime.abi)" == 16 && "$(field "${f}" runtime.rpm.verify)" == clean ]]
+}
+
+@test "dependency fixtures: AVIF providers with one SONAME are told apart by hash" {
+    local f="${FIX}/avif/providers.evidence"
+    [[ "$(field "${f}" a.soname)" == "$(field "${f}" b.soname)" ]]
+    [[ "$(field "${f}" a.sha256)" != "$(field "${f}" b.sha256)" ]]
+    [[ "$(field "${f}" a.owner)" != "$(field "${f}" b.owner)" ]]
+    [[ "$(field "${f}" verdict)" == ambiguous-provider ]]
+}

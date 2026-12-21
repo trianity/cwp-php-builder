@@ -123,7 +123,8 @@ Runtime dependency strategy
 Dependency assurance (approved: D-PCRE-01 to D-PCRE-05)
   PHP PCRE2:           bundled, JIT required; external PCRE2 selection rejected; a transitive system PCRE2 is classified separately (D-PCRE-01)
   host state:          vendor and system PCRE2, the linker configuration, vendor symlinks, unrelated headers, vendor libraries and the panel PHP are never modified; vendor repair and build hooks never run (D-PCRE-02)
-  isolation:           sanitized environment plus controlled header, pkg-config, configure, link and runtime resolution; mechanism pending (D-11, P05) (D-PCRE-03)
+  isolation:           sanitized environment plus controlled header, pkg-config, configure, link and runtime resolution; mechanism pending (D-11, P05: verified search paths, provider allowlists or an isolated EL9 build root such as Mock; none mandatory yet) (D-PCRE-03)
+  input integrity:     rpm -V of every selected build input: headers, pkg-config and CMake metadata, symlinks and library files; pre-existing differences kept apart from builder changes; a contaminated input is rejected or replaced by an independently verified isolated alternative; RPMs are never repaired (F-21)
   four-phase checks:   openssl-libs libcurl libzip oniguruma libicu libargon2 libpq libtidy libavif libsodium ImageMagick-libs libc-client krb5-libs (D-PCRE-04)
   compatibility:       per dependency: provenance and capabilities, not exact patch equality (D-PCRE-04)
   finding classes:     host inconsistency, unrelated vendor dependency, unexpected candidate dependency, unverified required dependency, confirmed candidate incompatibility (D-PCRE-05)
@@ -148,6 +149,7 @@ Locations (planned; plan creates nothing)
   filesystems:         inspected by check (P04) at the nearest existing parent of a missing path, never assumed: mount identity, type, free space and inodes, read-only, noexec, quotas, SELinux, parent ownership and permissions, symlink safety
   storage:             peak need computed per filesystem by check (P04), shared mounts counted once
   activation:          candidate and previous trees stay on the filesystem of the live prefix; rename only, never a cross-filesystem copy
+  SELinux:             mode detected by check (P04): Disabled, Permissive or Enforcing; never disabled or weakened; contexts preserved in staging, activation and rollback; Enforcing compatibility untested
   pre-operation state: recorded before every operation; never promoted to last known good
   last known good:     a validated, activated build id with its verification evidence; rollback results are verified, incomplete recovery is reported
 
@@ -376,15 +378,17 @@ Pending decisions (a documented default applies)
   D-9                     configure must find libpq through pkg-config (libpq >= 10); its pg_config fallback searches /usr/local (P05 checks config.log)
 
 Outstanding observations
-  O-05                    rpm -V libavif libavif-devel on a production server (D-7)
+  none
 
 Confirmed observations
   O-01                    installed on the baseline: gcc, gcc-c++, make, autoconf, libxml2-devel, libcurl-devel and libc-client (matching uw-imap-devel); every other selected devel package is missing. Declarations stay complete; check (P04) classifies each package
   O-03                    CWP adds the /usr/local library directories (lib, lib64) and /usr/lib to the linker path (cwp-php-libs.conf, cwpsecure-tools.conf); the cache lists a /usr/local copy of libpcre2-8 besides /lib64; libssl and libcrypto 3 resolve to /lib64. Exposure only, not per-binary resolution (D-5 answered)
   O-04                    EPEL: ImageMagick-devel, libargon2-devel, libavif-devel, libsodium-devel, libtidy-devel; CRB: aspell-devel, oniguruma-devel; CWP repository: uw-imap-devel; all x86_64. Availability only
+  O-05                    production EL9 host: rpm -V libavif-devel reports RPM-owned headers, pkg-config and CMake metadata and the development symlink modified; the headers and metadata belong to an older release and the symlink points at an older ABI, while the original runtime library intact; more providers share a SONAME with different content; package presence and ownership do not establish integrity (F-21); not attributed to any builder
   O-06                    cwpsvc user and group exist on the test server (nologin shell, home under the CWP tree); identities are resolved through NSS at run time, never hard-coded, never created or changed by the builder
   O-07                    panel PHP: cwp-phpfpm and cwpsrv-phpfpm run the same CWP php-fpm (php71 directory) with different configurations, Restart=always, cwp-phpfpm with an AI-Robot OnFailure unit; their running masters map libssl and libcrypto 3 from /usr/lib64 and the CWP libpcre2-8 from the /usr/local library directory: actual runtime dependency confirmed
   O-12                    Monit is optional (installed and started by the operator on the test server); the CWP php-fpm85 template is a reference, not builder-owned: it matches the master by FPM configuration path, uses systemctl, checks the cwpsvc socket and runs AI-Robot on restart; a CWP cron reportedly rewrites unmarked checks (unverified); Monit running with no application check configured, a supported state: existing monitoring is preserved and PHP-FPM monitoring is registered only on explicit opt-in; Monit is never installed, enabled or started by the builder
+  O-15                    test server only: SELinux disabled; not generalized; detected at run time (Disabled, Permissive, Enforcing), never disabled or weakened
   O-18                    test server only: one root filesystem shared by /tmp, /var/tmp, /var/lib, /opt and /usr/local/src, about 40 GB free, no noexec, user and group quotas enabled. Layouts differ between providers; not universal, check inspects every host
   O-19                    libpq installed in the version of the AppStream libpq-devel; no PostgreSQL server and no PGDG packages; only libpq-devel needs installing. External repository configuration unverified
   O-20                    panel PHP version is read from the binary: the 8.3 series with external PCRE2 (JIT on) and OpenSSL 3; php71 is a legacy name that a CWP update may change, so neither prefix nor version is ever inferred from it

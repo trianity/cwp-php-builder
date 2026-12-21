@@ -529,7 +529,8 @@ run_with_stubs() {
     run section 'Dependency assurance (approved: D-PCRE-01 to D-PCRE-05)'
     assert_line '  PHP PCRE2:           bundled, JIT required; external PCRE2 selection rejected; a transitive system PCRE2 is classified separately (D-PCRE-01)'
     assert_line '  host state:          vendor and system PCRE2, the linker configuration, vendor symlinks, unrelated headers, vendor libraries and the panel PHP are never modified; vendor repair and build hooks never run (D-PCRE-02)'
-    assert_line '  isolation:           sanitized environment plus controlled header, pkg-config, configure, link and runtime resolution; mechanism pending (D-11, P05) (D-PCRE-03)'
+    assert_line '  isolation:           sanitized environment plus controlled header, pkg-config, configure, link and runtime resolution; mechanism pending (D-11, P05: verified search paths, provider allowlists or an isolated EL9 build root such as Mock; none mandatory yet) (D-PCRE-03)'
+    assert_line '  input integrity:     rpm -V of every selected build input: headers, pkg-config and CMake metadata, symlinks and library files; pre-existing differences kept apart from builder changes; a contaminated input is rejected or replaced by an independently verified isolated alternative; RPMs are never repaired (F-21)'
     assert_line '  four-phase checks:   openssl-libs libsodium c-client (D-PCRE-04)'
     assert_line '  compatibility:       per dependency: provenance and capabilities, not exact patch equality (D-PCRE-04)'
     assert_line '  finding classes:     host inconsistency, unrelated vendor dependency, unexpected candidate dependency, unverified required dependency, confirmed candidate incompatibility (D-PCRE-05)'
@@ -548,4 +549,11 @@ run_with_stubs() {
     assert_success
     run section 'Build environment (planned)'
     assert_line '  phpize:              <staging root>/opt/alt/php-fpm85/usr/bin/phpize and php-config of the staged target, by absolute path; never an unqualified or global phpize or php-config'
+}
+
+@test "plan: the SELinux mode is detected, never changed, and Enforcing is not claimed untested" {
+    run_fixture_plan 8.5.14
+    assert_success
+    run section 'Locations (planned; plan creates nothing)'
+    assert_line '  SELinux:             mode detected by check (P04): Disabled, Permissive or Enforcing; never disabled or weakened; contexts preserved in staging, activation and rollback; Enforcing compatibility untested'
 }
