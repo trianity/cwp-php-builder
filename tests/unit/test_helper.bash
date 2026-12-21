@@ -47,3 +47,10 @@ run_fixture_plan() {
     CPB_TEST_ALLOW_PROFILE_DIR=1 run --separate-stderr \
         "${BUILD_SH}" --profile-dir "${PROFILES}" plan "$@"
 }
+
+# native_utf8_locale: print an installed UTF-8 locale other than C, in which
+# Bash regex ranges such as [0-9] may match non-ASCII characters; print
+# nothing if there is none.
+native_utf8_locale() {
+    locale -a 2>/dev/null | grep -m1 -iE '^[a-z]{2}_[a-z]{2}\.utf-?8$' || true
+}

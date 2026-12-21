@@ -26,7 +26,8 @@
 #   CPB_ARRAY[key]   array elements joined by newlines; CPB_COUNT[key] items
 #   CPB_WHERE[key]   "label:line" of the definition
 
-readonly _CPB_TOKEN_RE='^("[^"$`\\]*"|'"'"'[^'"'"']*'"'"'|[A-Za-z0-9._/:@%+,=-]+)(.*)$'
+readonly _CPB_TOKEN_RE='^("[^"$`\\]*"|'"'"'[^'"'"']*'"'"'|['"${CPB_ALNUM}"'._/:@%+,=-]+)(.*)$'
+readonly _CPB_ASSIGN_RE="^([${CPB_ALNUM}_]+)=(.*)\$"
 
 # cpb_profile_reset: forget every parsed key.
 cpb_profile_reset() {
@@ -134,7 +135,7 @@ cpb_profile_read() {
         fi
 
         [[ "${line}" =~ ^[[:space:]]*(#.*)?$ ]] && continue
-        [[ "${line}" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] ||
+        [[ "${line}" =~ ${_CPB_ASSIGN_RE} ]] ||
             _cpb_profile_fail "${label}:${n}: not a literal assignment"
         key="${BASH_REMATCH[1]}" rest="${BASH_REMATCH[2]}"
         [[ -n "${kinds[${key}]:-}" ]] || _cpb_profile_fail "${label}:${n}: unknown key '${key}'"

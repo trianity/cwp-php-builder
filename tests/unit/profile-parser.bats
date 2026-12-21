@@ -149,6 +149,17 @@ parse_file() {
     done
 }
 
+@test "parser: unquoted words are ASCII only, in every locale" {
+    local loc
+    loc="$(native_utf8_locale)"
+    [[ -n "${loc}" ]] && LC_ALL="${loc}"
+    run --separate-stderr parse_sample 'T_NAME=árvíz'
+    assert_failure 8
+    run parse_sample 'T_NAME="árvíz"'
+    assert_success
+    assert_output 'T_NAME=árvíz'
+}
+
 @test "parser: carriage returns are rejected" {
     run --separate-stderr parse_sample $'T_NAME=a\r'
     assert_failure 8
