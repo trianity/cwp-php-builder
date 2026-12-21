@@ -94,6 +94,7 @@ _cpb_plan_target() {
     _cpb_kv 'os profile' "${CPB_LABEL_OS}"
     _cpb_kv 'php profile' "${CPB_LABEL_PHP}"
     _cpb_kv 'version manifest' "${CPB_LABEL_VERSIONS}"
+    _cpb_kv requirements "${CPB_LABEL_REQ}"
     printf '\nSource archive\n'
     _cpb_kv url "${CPB_SOURCE_URL}"
     _cpb_kv sha256 "${CPB_SOURCE_SHA256}"
@@ -287,10 +288,33 @@ _cpb_plan_extensions() {
     printf '  optional, not selected:\n'
     ((${#optional[@]} > 0)) || printf '    none\n'
     ((${#optional[@]} == 0)) || printf '%s\n' "${optional[@]}"
-    printf '  mandatory (approved requirements):\n'
-    ((${#CPB_MANDATORY[@]} > 0)) || printf '    none\n'
-    for record in "${CPB_MANDATORY[@]}"; do
-        printf '    %-11s %s\n' "${record%%|*}" "${record#*|}"
+    printf '\n'
+}
+
+# _cpb_contract_list <label> <comma list>: one indented list line, unless "-".
+_cpb_contract_list() {
+    [[ "$2" == - ]] || printf '    %-20s%s\n' "$1" "${2//,/ }"
+}
+
+_cpb_plan_contract() {
+    local record id req exts conf pkgs rts basis line
+    printf 'Requirements contract\n'
+    _cpb_kv contract "${CPB_LABEL_REQ}"
+    _cpb_kv status 'declared by the profiles; nothing is verified on a host by plan'
+    for record in "${CPB_CAPABILITIES[@]}"; do
+        IFS='|' read -r id req exts conf pkgs rts basis <<<"${record}"
+        printf '  %-20s %-12s %s\n' "${id}" "${req}" "${basis}"
+        _cpb_contract_list extensions: "${exts}"
+        _cpb_contract_list configure: "${conf}"
+        _cpb_contract_list 'build packages:' "${pkgs}"
+        _cpb_contract_list 'runtime libraries:' "${rts}"
+    done
+    printf '\nIntegration test backends (disposable, harness only; never installed by the builder)\n'
+    ((${#CPB_BACKENDS[@]} > 0)) || printf '  none\n'
+    for record in "${CPB_BACKENDS[@]}"; do
+        IFS='|' read -r id pkgs exts basis <<<"${record}"
+        line="$(printf '  %-20s %-20s %-20s %s' "${id}" "${pkgs}" "${exts}" "${basis}")"
+        printf '%s\n' "${line%"${line##*[! ]}"}"
     done
     printf '\n'
 }
@@ -320,12 +344,13 @@ _cpb_plan_phases() {
 
 _cpb_plan_open_items() {
     local record id status text
-    local -a pending=() observation=()
+    local -a pending=() observation=() confirmed=()
     for record in "${CPB_OPEN_ITEMS[@]}"; do
         IFS='|' read -r id status text <<<"${record}"
         case "${status}" in
         pending) pending+=("${id}|${text}") ;;
         observation) observation+=("${id}|${text}") ;;
+        confirmed) confirmed+=("${id}|${text}") ;;
         esac
     done
     printf 'Blocking items\n'
@@ -341,6 +366,11 @@ _cpb_plan_open_items() {
     printf '\nOutstanding observations\n'
     ((${#observation[@]} > 0)) || printf '  none\n'
     for record in "${observation[@]}"; do
+        _cpb_item "${record%%|*}" "${record#*|}"
+    done
+    printf '\nConfirmed observations\n'
+    ((${#confirmed[@]} > 0)) || printf '  none\n'
+    for record in "${confirmed[@]}"; do
         _cpb_item "${record%%|*}" "${record#*|}"
     done
 }
@@ -360,6 +390,7 @@ cpb_plan_render() {
     _cpb_plan_build_environment
     _cpb_plan_configure
     _cpb_plan_extensions
+    _cpb_plan_contract
     _cpb_plan_phases
     _cpb_plan_open_items
 }

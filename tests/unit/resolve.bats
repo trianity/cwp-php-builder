@@ -167,7 +167,7 @@ copy_profiles_fresh() {
 
 @test "profile: keys are owned by their profile" {
     printf 'PHP_MINOR=8.5\n' >>"${PROFILES}/os/el9.sh"
-    expect_profile_error "<profiles>/os/el9.sh:46: unknown key 'PHP_MINOR'"
+    expect_profile_error "<profiles>/os/el9.sh:52: unknown key 'PHP_MINOR'"
 }
 
 @test "profile: OS_ID must match the profile file" {
@@ -487,6 +487,7 @@ copy_profiles_fresh() {
 @test "dependencies: without blockers the plan is complete" {
     edit os/el9.sh '/c-client/d; /"FX-1|/d'
     edit php/8.5.sh '/"imap|/d; /"memcache|/d'
+    edit requirements/el9-8.5.sh '/^    "mail|/d; s/|apcu,memcache|/|apcu|/'
     run resolve
     assert_success
     refute_line --partial 'blocker '
@@ -526,7 +527,7 @@ copy_profiles_fresh() {
     assert_line 'extension memcached pecl optional not-selected'
 }
 
-# --- mandatory extensions ---------------------------------------------------------
+# --- requirements contract --------------------------------------------------------
 
 # copy_profiles_again: start over from an unmodified fixture tree.
 copy_profiles_again() {
@@ -534,60 +535,123 @@ copy_profiles_again() {
     copy_profiles
 }
 
-# mandatory <record...>: declare PHP_MANDATORY_EXTENSIONS in the PHP profile.
-mandatory() {
-    local record
-    {
-        printf 'PHP_MANDATORY_EXTENSIONS=(\n'
-        for record in "$@"; do
-            printf '    "%s"\n' "${record}"
-        done
-        printf ')\n'
-    } >>"${PROFILES}/php/8.5.sh"
-}
-
-@test "mandatory: approved mandatory extensions are listed with their basis" {
-    mandatory 'sodium|fixture: approved requirement S' 'mbstring|fixture: approved requirement M'
+@test "contract: every capability of the requirements contract is listed" {
     run resolve
     assert_success
-    run grep '^mandatory ' <<<"${output}"
+    run grep '^capability ' <<<"${output}"
     assert_output "$(printf '%s\n' \
-        'mandatory sodium fixture: approved requirement S' \
-        'mandatory mbstring fixture: approved requirement M')"
+        'capability tls required ext=openssl configure=--with-openssl packages=openssl-devel runtime=openssl-libs' \
+        'capability crypto required ext=sodium configure=--with-sodium packages=libsodium-devel runtime=libsodium' \
+        'capability cache required ext=apcu,memcache configure=--with-zlib packages=zlib-devel runtime=-' \
+        'capability mail conditional ext=imap configure=- packages=c-client-devel runtime=c-client')"
 }
 
-@test "mandatory: the key is optional" {
+@test "contract: a supported target needs a requirements contract" {
+    rm "${PROFILES}/requirements/el9-8.5.sh"
+    expect_profile_error "support-matrix lists 'el9 8.5' but <profiles>/requirements/el9-8.5.sh: not a regular file"
+}
+
+@test "contract: complete removal of a required extension is rejected" {
+    edit php/8.5.sh '/^    "sodium|bundled|/d; /^    --with-sodium$/d'
+    expect_profile_error '<profiles>/requirements/el9-8.5.sh: capability crypto requires extension sodium, which <profiles>/php/8.5.sh does not declare'
+}
+
+@test "contract: a required extension cannot be optional or conditional" {
+    edit php/8.5.sh '/^    "apcu|/{s/|required|/|conditional|/; s/|-"$/|FX-3"/}'
+    expect_profile_error 'capability cache requires extension apcu as required, not conditional'
+    copy_profiles_again
+    edit php/8.5.sh 's/^    "imap|git|conditional|/    "imap|git|optional|/'
+    expect_profile_error 'capability mail requires extension imap as required or conditional, not optional'
+}
+
+@test "contract: a conditional capability accepts a required extension" {
+    edit php/8.5.sh 's/^    "imap|git|conditional|/    "imap|git|required|/'
     run resolve
     assert_success
-    refute_line --partial 'mandatory '
 }
 
-@test "mandatory: a mandatory extension must be declared" {
-    mandatory 'pgsql|fixture: approved requirement'
-    expect_profile_error 'mandatory extension pgsql is not declared in PHP_EXTENSIONS'
+@test "contract: a required configure argument must be listed" {
+    edit php/8.5.sh '/^    --with-zlib$/d'
+    expect_profile_error 'capability cache requires configure argument --with-zlib, which <profiles>/php/8.5.sh does not list'
 }
 
-@test "mandatory: a mandatory extension must be required, not optional or conditional" {
-    mandatory 'memcached|fixture: approved requirement'
-    expect_profile_error 'mandatory extension memcached must be required, not optional'
+@test "contract: a required build package must be declared and selected" {
+    edit os/el9.sh '/^    "zlib-devel|/d'
+    expect_profile_error 'capability cache requires package zlib-devel, which <profiles>/os/el9.sh does not declare'
     copy_profiles_again
-    mandatory 'imap|fixture: approved requirement'
-    expect_profile_error 'mandatory extension imap must be required, not conditional'
+    edit os/el9.sh 's/opt:--with-sodium"$/opt:--with-nothing"/'
+    expect_profile_error 'capability crypto requires package libsodium-devel, which <profiles>/os/el9.sh declares but does not select'
 }
 
-@test "mandatory: a mandatory bundled extension cannot lose its configure option" {
-    mandatory 'sodium|fixture: approved requirement'
-    edit php/8.5.sh '/^    --with-sodium$/d'
-    expect_profile_error 'bundled extension sodium needs configure option --with-sodium'
+@test "contract: a required runtime library must be declared" {
+    edit os/el9.sh '/^    "libsodium|/d'
+    expect_profile_error 'capability crypto requires runtime library libsodium, which <profiles>/os/el9.sh does not declare'
 }
 
-@test "mandatory: records need a valid name, a basis and no duplicates" {
-    mandatory 'Sodium!|fixture'
-    expect_profile_error "invalid mandatory extension name 'Sodium!'"
+@test "contract: removing both the build package and the runtime library is rejected" {
+    edit os/el9.sh '/^    "libsodium-devel|/d; /^    "libsodium|/d'
+    expect_profile_error 'capability crypto requires package libsodium-devel'
+}
+
+@test "contract: the contract file is validated" {
+    local file=requirements/el9-8.5.sh
+    edit "${file}" 's/^REQ_OS=el9$/REQ_OS=el10/'
+    expect_profile_error "<profiles>/requirements/el9-8.5.sh: REQ_OS 'el10' does not match the target el9"
     copy_profiles_again
-    mandatory 'sodium|'
-    expect_profile_error 'mandatory extension sodium needs a basis'
+    edit "${file}" 's/^REQ_PHP_MINOR=8.5$/REQ_PHP_MINOR=8.4/'
+    expect_profile_error "<profiles>/requirements/el9-8.5.sh: REQ_PHP_MINOR '8.4' does not match the target 8.5"
     copy_profiles_again
-    mandatory 'sodium|fixture A' 'sodium|fixture B'
-    expect_profile_error 'duplicate mandatory extension sodium'
+    edit "${file}" 's/^    "tls|required|/    "tls|mandatory|/'
+    expect_profile_error "invalid requirement 'mandatory' for capability tls"
+    copy_profiles_again
+    edit "${file}" 's/^    "tls|/    "TLS!|/'
+    expect_profile_error "invalid capability name 'TLS!'"
+    copy_profiles_again
+    edit "${file}" 's/|fixture: TLS requirement"$/|"/'
+    expect_profile_error 'capability tls needs a basis'
+    copy_profiles_again
+    edit "${file}" 's/^    "crypto|/    "tls|/'
+    expect_profile_error 'duplicate capability tls'
+    copy_profiles_again
+    edit "${file}" 's/^    "tls|required|openssl|--with-openssl|openssl-devel|openssl-libs|/    "tls|required|-|-|-|-|/'
+    expect_profile_error 'capability tls declares nothing'
+    copy_profiles_again
+    edit "${file}" 's/|openssl-devel|openssl-libs|/|openssl-devel,Bad!|openssl-libs|/'
+    expect_profile_error "capability tls: invalid package name 'Bad!'"
+    copy_profiles_again
+    edit "${file}" 's/|--with-openssl|/|with-openssl|/'
+    expect_profile_error "capability tls: invalid configure argument 'with-openssl'"
+    copy_profiles_again
+    edit "${file}" 's/^REQ_OS=el9$/REQ_OS=el9\nPHP_MINOR=8.5/'
+    expect_profile_error "unknown key 'PHP_MINOR'"
+    copy_profiles_again
+    edit "${file}" '/^    "/d'
+    expect_profile_error 'REQ_CAPABILITIES must not be empty'
+}
+
+# --- integration test backends and confirmed observations ---------------------------
+
+@test "backends: disposable integration test backends are listed per capability" {
+    run resolve
+    assert_success
+    assert_line 'backend cache memcached memcached'
+}
+
+@test "backends: a backend belongs to a capability of the requirements contract" {
+    edit os/el9.sh 's/^    "cache|memcached|/    "nosuch|memcached|/'
+    expect_profile_error '<profiles>/os/el9.sh: test backend for nosuch, which is not a capability of <profiles>/requirements/el9-8.5.sh'
+}
+
+@test "backends: records need valid names and one backend per capability" {
+    edit os/el9.sh 's/^    "cache|memcached|memcached|/    "cache|memcached|bad name!|/'
+    expect_profile_error "test backend for cache: invalid executable 'bad name!'"
+    copy_profiles_again
+    edit os/el9.sh 's/^    "cache|memcached|memcached|fixture disposable backend"$/&\n    "cache|valkey|valkey-server|second"/'
+    expect_profile_error 'duplicate test backend for cache'
+}
+
+@test "items: confirmed observations are accepted and are not blockers" {
+    run resolve
+    assert_success
+    refute_line --partial 'blocker FX-4'
 }

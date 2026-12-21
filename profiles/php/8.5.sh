@@ -142,16 +142,6 @@ PHP_EXTENSIONS=(
     "memcached|pecl|optional|-|-|-|-"
 )
 
-# Operator-approved requirements: each must stay declared as required in
-# PHP_EXTENSIONS. Removing one needs a recorded operator decision.
-# name|basis
-PHP_MANDATORY_EXTENSIONS=(
-    "mysqli|existing MySQL support is kept (P03A)"
-    "pdo_mysql|existing MySQL support is kept (P03A)"
-    "pgsql|approved operator requirement (P03A): PostgreSQL for a planned Laravel application"
-    "pdo_pgsql|approved operator requirement (P03A): PostgreSQL for a planned Laravel application"
-)
-
 # name|note
 PHP_BUNDLED_LIBRARIES=(
     "pcre2|bundled with php-src 8.5.14, JIT enabled; no system or private PCRE2"
@@ -161,7 +151,7 @@ PHP_BUNDLED_LIBRARIES=(
 PHP_OPEN_ITEMS=(
     "Q-01|pending|memcache stays required; the P08 build decides, an exception must be documented"
     "D-2|pending|PECL memcache 8.2 build and functional test on PHP 8.5.14 (P08)"
-    "Q-02|pending|IMAP source: SirLouen/pecl-mail-imap 1.1.2 fork (current) or PECL imap 1.0.3"
+    "Q-02|pending|IMAP source: keep the SirLouen/pecl-mail-imap 1.1.2 fork at its pinned commit (operator preference); its archive sha256 is added and verified in P07-P08"
     "Q-07|pending|PSpell is part of the milestone profile (default yes)"
     "D-4|pending|bundled PCRE2 symbol export and interposition (P05 inspection)"
     "D-6|pending|options match the 8.5.14 configure script text; P05 confirms with configure --help"

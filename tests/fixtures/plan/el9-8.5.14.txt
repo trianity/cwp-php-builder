@@ -3,7 +3,7 @@ PHP-FPM build plan
 
 Status
   plan:                valid
-  complete:            no, 8 blocking items (see "Blocking items")
+  complete:            no, 7 blocking items (see "Blocking items")
   host prerequisites:  not verified by plan (the check command verifies them, roadmap P04)
   execution-ready:     no
 
@@ -19,6 +19,7 @@ Profiles
   os profile:          profiles/os/el9.sh
   php profile:         profiles/php/8.5.sh
   version manifest:    profiles/php/8.5.versions
+  requirements:        profiles/requirements/el9-8.5.sh
 
 Source archive
   url:                 https://www.php.net/distributions/php-8.5.14.tar.xz
@@ -59,7 +60,7 @@ Build packages
     freetype-devel              appstream  need: upstream  V1: not observed
     gmp-devel                   appstream  need: upstream  V1: not observed
     libXpm-devel                appstream  need: upstream  V1: not observed
-    libargon2-devel             crb        need: upstream  V1: not observed
+    libargon2-devel             epel       need: upstream  V1: not observed
     libavif-devel               epel       need: upstream  V1: not observed
     libcurl-devel               appstream  need: upstream  V1: not observed
     libicu-devel                appstream  need: upstream  V1: not observed
@@ -67,7 +68,7 @@ Build packages
     libpng-devel                appstream  need: upstream  V1: not observed
     libpq-devel                 appstream  need: upstream  V1: not observed
     libsodium-devel             epel       need: upstream  V1: not observed
-    libtidy-devel               crb        need: upstream  V1: not observed
+    libtidy-devel               epel       need: upstream  V1: not observed
     libwebp-devel               appstream  need: upstream  V1: not observed
     libxml2-devel               appstream  need: upstream  V1: not observed
     libxslt-devel               appstream  need: upstream  V1: not observed
@@ -79,11 +80,11 @@ Build packages
     zlib-devel                  appstream  need: upstream  V1: not observed
   ext-dependency
     ImageMagick-devel           epel       need: dep-map   V1: not observed
-    aspell-devel                appstream  need: dep-map   V1: not observed
+    aspell-devel                crb        need: dep-map   V1: not observed
     krb5-devel                  appstream  need: dep-map   V1: not observed
   private-decision
     uw-imap-devel               -          need: dep-map   V1: not observed
-  repository assignments: assumed, except observed for: libpq-devel
+  repository assignments: assumed, except observed for: libargon2-devel libavif-devel libpq-devel libsodium-devel libtidy-devel oniguruma-devel ImageMagick-devel aspell-devel
 
 Declared but not needed
   none
@@ -103,13 +104,14 @@ Runtime dependency strategy
   libzip                distribution-rpm   appstream  from libzip-devel       RPM instead of a private libzip build
   oniguruma             distribution-rpm   appstream  from oniguruma-devel    headers from crb
   libicu                distribution-rpm   appstream  from libicu-devel
-  libargon2             distribution-rpm   appstream  from libargon2-devel    headers from crb
+  libargon2             distribution-rpm   appstream  from libargon2-devel    headers from epel
   libpq                 distribution-rpm   appstream  from libpq-devel        client library only, no server or external repository; V1: available from appstream, major version 13
-  libtidy               approved-repo-rpm  crb        from libtidy-devel
+  libtidy               approved-repo-rpm  epel       from libtidy-devel
   libavif               approved-repo-rpm  epel       from libavif-devel      RPM, never a source build into /usr (F-06, O-05)
   libsodium             approved-repo-rpm  epel       from libsodium-devel
   ImageMagick-libs      approved-repo-rpm  epel       from ImageMagick-devel
-  c-client              pending            -          from uw-imap-devel      D-1: approved RPM, local RPM or static build (Q-10)
+  libc-client           pending            -          from uw-imap-devel      D-1: candidate is the libc-client RPM matching uw-imap-devel; private build only if integration fails or provenance cannot be approved
+  krb5-libs             distribution-rpm   baseos     from krb5-devel         GSSAPI and Kerberos for libc-client
   bundled with PHP:    pcre2 (bundled with php-src 8.5.14, JIT enabled; no system or private PCRE2)
 
 Locations (planned; plan creates nothing)
@@ -220,11 +222,66 @@ Extensions
     pspell      pecl  conditional  1.0.1    pin: pending  open: Q-07
   optional, not selected:
     memcached   pecl
-  mandatory (approved requirements):
-    mysqli      existing MySQL support is kept (P03A)
-    pdo_mysql   existing MySQL support is kept (P03A)
-    pgsql       approved operator requirement (P03A): PostgreSQL for a planned Laravel application
-    pdo_pgsql   approved operator requirement (P03A): PostgreSQL for a planned Laravel application
+
+Requirements contract
+  contract:            profiles/requirements/el9-8.5.sh
+  status:              declared by the profiles; nothing is verified on a host by plan
+  tls                  required     AC-07; system OpenSSL 3
+    extensions:         openssl
+    configure:          --with-openssl
+    build packages:     openssl-devel
+    runtime libraries:  openssl-libs
+  images               required     AC-10; AVIF, JPEG, PNG and WebP
+    extensions:         gd
+    configure:          --enable-gd --with-jpeg --with-webp --with-avif
+    build packages:     libpng-devel libjpeg-turbo-devel libwebp-devel libavif-devel
+    runtime libraries:  libavif
+  imap                 required     AC-11; SSL and Kerberos kept; source of c-client D-1
+    extensions:         imap
+    build packages:     uw-imap-devel krb5-devel
+    runtime libraries:  libc-client krb5-libs openssl-libs
+  redis                required     AC-12; phpredis extension, backend Redis on EL9 and Valkey on EL10
+    extensions:         redis
+  imagick              required     AC-13
+    extensions:         imagick
+    build packages:     ImageMagick-devel
+    runtime libraries:  ImageMagick-libs
+  memcache             required     AC-16; Q-01
+    extensions:         memcache
+    build packages:     zlib-devel
+  apcu                 required     AC-17
+    extensions:         apcu
+  sodium-argon2        required     AC-18
+    extensions:         sodium
+    configure:          --with-sodium --with-password-argon2
+    build packages:     libsodium-devel libargon2-devel
+    runtime libraries:  libsodium libargon2
+  opcache              required     AC-19; built in since PHP 8.5
+    extensions:         opcache
+  mysql                required     AC-24; kept unchanged (P03A)
+    extensions:         mysqli pdo_mysql
+    configure:          --with-mysqli --with-pdo-mysql=mysqlnd --with-mysql-sock=/var/lib/mysql/mysql.sock
+  intl-zip-mbstring    required     AC-25
+    extensions:         intl zip mbstring
+    configure:          --enable-intl --with-zip --enable-mbstring
+    build packages:     libicu-devel gcc-c++ libzip-devel oniguruma-devel
+    runtime libraries:  libicu libzip oniguruma
+  process-control      required     AC-27; Laravel workers
+    extensions:         pcntl posix
+    configure:          --enable-pcntl --enable-posix
+  pspell               conditional  AC-28; conditional on Q-07
+    extensions:         pspell
+    build packages:     aspell-devel
+  postgresql           required     operator decision (P03A): PostgreSQL for a planned Laravel application; AC-38, AC-39
+    extensions:         pgsql pdo_pgsql
+    configure:          --with-pgsql --with-pdo-pgsql
+    build packages:     libpq-devel
+    runtime libraries:  libpq
+
+Integration test backends (disposable, harness only; never installed by the builder)
+  redis                redis                redis-server         Redis on EL9; future EL10 profiles name valkey and valkey-server
+  memcache             memcached            memcached            disposable instance on a Unix socket
+  postgresql           postgresql-server    postgres             disposable cluster in a throw-away directory
 
 Build phases
    1  resolve         profiles, version and dependencies (this command)  P03
@@ -263,7 +320,6 @@ Verification phases
   verify          post-install suite against the live installation (P11A)
 
 Blocking items
-  D-1                     source of uw-imap-devel (c-client) for the imap extension is undecided (O-04)
   package:uw-imap-devel   private-decision package has no approved source
   pin:imap                source pin missing for imap 1.1.2
   pin:redis               source pin missing for redis 6.3.0
@@ -273,12 +329,14 @@ Blocking items
   pin:pspell              source pin missing for pspell 1.0.1
 
 Pending decisions (a documented default applies)
+  D-1                     uw-imap-devel and libc-client from the CWP repository are a confirmed candidate for c-client, but repository trust is not approved; RPM provenance and signature, PHP 8.5 compilation, loading, library resolution and IMAP function remain unverified
   Q-03                    builder verifies but never enables crb and epel (default)
   Q-09                    workspace: /var/lib/cwp-php-builder/work (default) or /usr/local/src/cwp-php-builder
   Q-10                    CWP Security Audit alerts for RPM-owned and builder-owned files, to be measured on the test server
+  D-10                    actual library resolution of CLI, FPM and extensions, direct and transitive, with the CWP linker path in place: stage in P06, live in P11A (AC-14)
   Q-01                    memcache stays required; the P08 build decides, an exception must be documented
   D-2                     PECL memcache 8.2 build and functional test on PHP 8.5.14 (P08)
-  Q-02                    IMAP source: SirLouen/pecl-mail-imap 1.1.2 fork (current) or PECL imap 1.0.3
+  Q-02                    IMAP source: keep the SirLouen/pecl-mail-imap 1.1.2 fork at its pinned commit (operator preference); its archive sha256 is added and verified in P07-P08
   Q-07                    PSpell is part of the milestone profile (default yes)
   D-4                     bundled PCRE2 symbol export and interposition (P05 inspection)
   D-6                     options match the 8.5.14 configure script text; P05 confirms with configure --help
@@ -287,8 +345,6 @@ Pending decisions (a documented default applies)
 
 Outstanding observations
   O-01                    rpm -q of every selected package on a fresh snapshot (V1 covered the toolchain only)
-  O-03                    linker search path and known libpcre2, libssl and libcrypto (D-5)
-  O-04                    repository of each selected package, and any source of uw-imap-devel
   O-05                    rpm -V libavif libavif-devel on a production server (D-7)
   O-06                    cwpsvc user and group exist
   O-07                    CWP panel PHP binary, service and linkage
@@ -296,3 +352,7 @@ Outstanding observations
   O-18                    noexec mounts and free space for the workspace and cache
   O-19                    other PostgreSQL clients or repositories on target servers (V1 confirmed libpq and libpq-devel 13 in appstream)
   O-10                    compiled-in MySQL socket /var/lib/mysql/mysql.sock exists on target servers
+
+Confirmed observations
+  O-03                    CWP adds the /usr/local library directories (lib, lib64) and /usr/lib to the linker path (cwp-php-libs.conf, cwpsecure-tools.conf); the cache lists a /usr/local copy of libpcre2-8 besides /lib64; libssl and libcrypto 3 resolve to /lib64. Exposure only, not per-binary resolution (D-5 answered)
+  O-04                    EPEL: ImageMagick-devel, libargon2-devel, libavif-devel, libsodium-devel, libtidy-devel; CRB: aspell-devel, oniguruma-devel; CWP repository: uw-imap-devel; all x86_64. Availability only

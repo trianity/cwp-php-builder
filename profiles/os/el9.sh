@@ -7,9 +7,11 @@
 # Contract: docs/architecture/profiles.md. Evidence and decisions:
 # docs/architecture/dependency-strategy.md.
 #
-# Repository assignments are assumptions from the dependency map until
-# observation O-04 confirms them (repo-basis "assumed"). Where the
-# dependency map names two candidates, the first one is used.
+# Repository assignments are "observed" where V1 (O-04, O-19) confirmed
+# availability from that repository, otherwise "assumed" from the
+# dependency map. Availability does not imply installation, compatibility
+# or approval of repository trust. Observed RPM versions and releases are
+# not recorded here (docs/architecture/dependency-strategy.md).
 
 OS_ID=el9
 OS_NAME="AlmaLinux 9"
@@ -53,10 +55,10 @@ OS_PACKAGES=(
     "zlib-devel|devel-header|appstream|assumed|upstream|opt:--with-zlib,ext:memcache"
     "bzip2-devel|devel-header|appstream|assumed|upstream|opt:--with-bz2"
     "libzip-devel|devel-header|appstream|assumed|upstream|opt:--with-zip"
-    "oniguruma-devel|devel-header|crb|assumed|upstream|opt:--enable-mbstring"
+    "oniguruma-devel|devel-header|crb|observed|upstream|opt:--enable-mbstring"
     "libicu-devel|devel-header|appstream|assumed|upstream|opt:--enable-intl"
     "gmp-devel|devel-header|appstream|assumed|upstream|opt:--with-gmp"
-    "libtidy-devel|devel-header|crb|assumed|upstream|opt:--with-tidy"
+    "libtidy-devel|devel-header|epel|observed|upstream|opt:--with-tidy"
     "libxslt-devel|devel-header|appstream|assumed|upstream|opt:--with-xsl"
     "systemd-devel|devel-header|appstream|assumed|upstream|opt:--with-fpm-systemd"
     "libpng-devel|devel-header|appstream|assumed|upstream|opt:--enable-gd"
@@ -64,9 +66,9 @@ OS_PACKAGES=(
     "freetype-devel|devel-header|appstream|assumed|upstream|opt:--with-freetype"
     "libwebp-devel|devel-header|appstream|assumed|upstream|opt:--with-webp"
     "libXpm-devel|devel-header|appstream|assumed|upstream|opt:--with-xpm"
-    "libavif-devel|devel-header|epel|assumed|upstream|opt:--with-avif"
-    "libsodium-devel|devel-header|epel|assumed|upstream|opt:--with-sodium"
-    "libargon2-devel|devel-header|crb|assumed|upstream|opt:--with-password-argon2"
+    "libavif-devel|devel-header|epel|observed|upstream|opt:--with-avif"
+    "libsodium-devel|devel-header|epel|observed|upstream|opt:--with-sodium"
+    "libargon2-devel|devel-header|epel|observed|upstream|opt:--with-password-argon2"
     # V1 (December 2026): libpq and libpq-devel, major version 13, are
     # available from appstream; libpq-devel contains /usr/bin/pg_config,
     # /usr/include/libpq-fe.h, /usr/lib64/libpq.so and
@@ -76,9 +78,15 @@ OS_PACKAGES=(
     "libpq-devel|devel-header|appstream|observed|upstream|opt:--with-pgsql,opt:--with-pdo-pgsql"
 
     "krb5-devel|ext-dependency|appstream|assumed|dep-map|ext:imap"
-    "ImageMagick-devel|ext-dependency|epel|assumed|dep-map|ext:imagick"
-    "aspell-devel|ext-dependency|appstream|assumed|dep-map|ext:pspell"
+    "ImageMagick-devel|ext-dependency|epel|observed|dep-map|ext:imagick"
+    "aspell-devel|ext-dependency|crb|observed|dep-map|ext:pspell"
 
+    # D-1 candidate (V1): uw-imap-devel from the CWP repository, version
+    # 2007f, provides the c-client headers and libc-client.so and requires
+    # the matching libc-client; that links libssl.so.3 and libcrypto.so.3
+    # (OPENSSL_3.0.0), libgssapi_krb5.so.2, libkrb5.so.3 and libpam.so.0.
+    # The CWP repository is not an approved repository, so no repository is
+    # named here until provenance and signature are verified.
     "uw-imap-devel|private-decision|-|assumed|dep-map|ext:imap"
 )
 
@@ -91,13 +99,14 @@ OS_RUNTIME_LIBRARIES=(
     "libzip|distribution-rpm|appstream|libzip-devel|RPM instead of a private libzip build"
     "oniguruma|distribution-rpm|appstream|oniguruma-devel|headers from crb"
     "libicu|distribution-rpm|appstream|libicu-devel|"
-    "libargon2|distribution-rpm|appstream|libargon2-devel|headers from crb"
+    "libargon2|distribution-rpm|appstream|libargon2-devel|headers from epel"
     "libpq|distribution-rpm|appstream|libpq-devel|client library only, no server or external repository; V1: available from appstream, major version 13"
-    "libtidy|approved-repo-rpm|crb|libtidy-devel|"
+    "libtidy|approved-repo-rpm|epel|libtidy-devel|"
     "libavif|approved-repo-rpm|epel|libavif-devel|RPM, never a source build into /usr (F-06, O-05)"
     "libsodium|approved-repo-rpm|epel|libsodium-devel|"
     "ImageMagick-libs|approved-repo-rpm|epel|ImageMagick-devel|"
-    "c-client|pending|-|uw-imap-devel|D-1: approved RPM, local RPM or static build (Q-10)"
+    "libc-client|pending|-|uw-imap-devel|D-1: candidate is the libc-client RPM matching uw-imap-devel; private build only if integration fails or provenance cannot be approved"
+    "krb5-libs|distribution-rpm|baseos|krb5-devel|GSSAPI and Kerberos for libc-client"
 )
 
 # Observation V1 on the disposable EL9 CWP test server: a partial rpm query
@@ -106,15 +115,26 @@ OS_OBSERVATION_SOURCE="V1, disposable EL9 CWP test server, partial rpm query, De
 OS_OBSERVED_PRESENT=(gcc gcc-c++ make autoconf automake pkgconf-pkg-config)
 OS_OBSERVED_ABSENT=(libtool bison re2c cmake)
 
-# id|status|text   (status: blocking, pending, observation)
+# capability|package|executable|note
+# Disposable backends that the integration harness starts for a contract
+# capability. The builder never installs, enables, restarts or configures
+# them; production Redis, Valkey, Memcached or PostgreSQL is never used.
+OS_TEST_BACKENDS=(
+    "redis|redis|redis-server|Redis on EL9; future EL10 profiles name valkey and valkey-server"
+    "memcache|memcached|memcached|disposable instance on a Unix socket"
+    "postgresql|postgresql-server|postgres|disposable cluster in a throw-away directory"
+)
+
+# id|status|text   (status: blocking, pending, observation, confirmed)
 OS_OPEN_ITEMS=(
-    "D-1|blocking|source of uw-imap-devel (c-client) for the imap extension is undecided (O-04)"
+    "D-1|pending|uw-imap-devel and libc-client from the CWP repository are a confirmed candidate for c-client, but repository trust is not approved; RPM provenance and signature, PHP 8.5 compilation, loading, library resolution and IMAP function remain unverified"
     "Q-03|pending|builder verifies but never enables crb and epel (default)"
     "Q-09|pending|workspace: /var/lib/cwp-php-builder/work (default) or /usr/local/src/cwp-php-builder"
     "Q-10|pending|CWP Security Audit alerts for RPM-owned and builder-owned files, to be measured on the test server"
     "O-01|observation|rpm -q of every selected package on a fresh snapshot (V1 covered the toolchain only)"
-    "O-03|observation|linker search path and known libpcre2, libssl and libcrypto (D-5)"
-    "O-04|observation|repository of each selected package, and any source of uw-imap-devel"
+    "O-03|confirmed|CWP adds the /usr/local library directories (lib, lib64) and /usr/lib to the linker path (cwp-php-libs.conf, cwpsecure-tools.conf); the cache lists a /usr/local copy of libpcre2-8 besides /lib64; libssl and libcrypto 3 resolve to /lib64. Exposure only, not per-binary resolution (D-5 answered)"
+    "D-10|pending|actual library resolution of CLI, FPM and extensions, direct and transitive, with the CWP linker path in place: stage in P06, live in P11A (AC-14)"
+    "O-04|confirmed|EPEL: ImageMagick-devel, libargon2-devel, libavif-devel, libsodium-devel, libtidy-devel; CRB: aspell-devel, oniguruma-devel; CWP repository: uw-imap-devel; all x86_64. Availability only"
     "O-05|observation|rpm -V libavif libavif-devel on a production server (D-7)"
     "O-06|observation|cwpsvc user and group exist"
     "O-07|observation|CWP panel PHP binary, service and linkage"

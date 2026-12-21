@@ -39,7 +39,13 @@ OS_OBSERVED_PRESENT=(gcc make automake)
 OS_OBSERVED_ABSENT=(autoconf bison)
 
 # id|status|text
+# capability|package|executable|note
+OS_TEST_BACKENDS=(
+    "cache|memcached|memcached|fixture disposable backend"
+)
+
 OS_OPEN_ITEMS=(
     "FX-1|blocking|fixture: c-client source undecided"
     "FX-2|observation|fixture: repositories not observed"
+    "FX-4|confirmed|fixture: confirmed observation"
 )

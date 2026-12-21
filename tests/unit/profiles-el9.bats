@@ -20,6 +20,12 @@ section() {
     awk -v title="$1" '$0 == title {on = 1; next} on && /^$/ {exit} on {print}' <<<"${output}"
 }
 
+# capability <id>: print one capability block of the requirements contract.
+capability() {
+    section 'Requirements contract' |
+        awk -v id="$1" '$1 == id && /^  [^ ]/ {on = 1; print; next} on && /^    / {print; next} {on = 0}'
+}
+
 @test "el9: the plan matches the reviewed golden file exactly" {
     plan_8514
     assert_success
@@ -147,19 +153,19 @@ section() {
     assert_line '  bundled with PHP:    pcre2 (bundled with php-src 8.5.14, JIT enabled; no system or private PCRE2)'
     assert_line '  private runtime libraries planned: none (1 pending decision)'
     assert_line --regexp '^  libzip +distribution-rpm +appstream '
-    assert_line --regexp '^  c-client +pending +- +from uw-imap-devel '
+    assert_line --regexp '^  libc-client +pending +- +from uw-imap-devel '
     refute_output --partial '/opt/php-build-deps'
 }
 
 @test "el9: unresolved decisions are visible and block completeness" {
     plan_8514
-    assert_line '  complete:            no, 8 blocking items (see "Blocking items")'
+    assert_line '  complete:            no, 7 blocking items (see "Blocking items")'
     assert_line '  execution-ready:     no'
     local id
-    for id in D-1 package:uw-imap-devel pin:imap pin:redis pin:imagick pin:apcu pin:memcache pin:pspell; do
+    for id in package:uw-imap-devel pin:imap pin:redis pin:imagick pin:apcu pin:memcache pin:pspell; do
         assert_line --regexp "^  ${id} +"
     done
-    for id in Q-01 Q-02 Q-03 Q-07 Q-09 Q-10 D-2 D-4 D-6 D-8 O-01 O-03 O-04 O-05 O-06 O-07 O-10 O-12 O-18; do
+    for id in D-1 Q-01 Q-02 Q-03 Q-07 Q-09 Q-10 D-2 D-4 D-6 D-8 D-10 O-01 O-05 O-06 O-07 O-10 O-12 O-18; do
         assert_line --regexp "^  ${id} +"
     done
 }
@@ -212,10 +218,15 @@ expect_real_profile_error() {
     run section Extensions
     assert_line '    pgsql       --with-pgsql'
     assert_line '    pdo_pgsql   --with-pdo-pgsql'
-    assert_line '  mandatory (approved requirements):'
-    assert_line '    pgsql       approved operator requirement (P03A): PostgreSQL for a planned Laravel application'
-    assert_line '    pdo_pgsql   approved operator requirement (P03A): PostgreSQL for a planned Laravel application'
     refute_line --regexp '^    (pgsql|pdo_pgsql) +pecl'
+    plan_8514
+    run capability postgresql
+    assert_output "$(printf '%s\n' \
+        "$(printf '  %-20s %-12s %s' postgresql required 'operator decision (P03A): PostgreSQL for a planned Laravel application; AC-38, AC-39')" \
+        "$(printf '    %-20s%s' extensions: 'pgsql pdo_pgsql')" \
+        "$(printf '    %-20s%s' configure: '--with-pgsql --with-pdo-pgsql')" \
+        "$(printf '    %-20s%s' 'build packages:' libpq-devel)" \
+        "$(printf '    %-20s%s' 'runtime libraries:' libpq)")"
 }
 
 @test "el9: both PostgreSQL configure arguments are present exactly once" {
@@ -233,12 +244,17 @@ expect_real_profile_error() {
     assert_line --regexp '^    libpq-devel +appstream +need: upstream +V1: not observed$'
     # V1 confirmed availability from AppStream (not installation), so only
     # the repository assignment of libpq-devel is observed.
-    assert_line '  repository assignments: assumed, except observed for: libpq-devel'
     plan_8514
     run section 'Runtime dependency strategy'
     assert_line --regexp '^  libpq +distribution-rpm +appstream +from libpq-devel +client library only.*V1: available from appstream'
     plan_8514
-    refute_output --partial 'postgresql-server'
+    # The server appears only as a disposable, harness-only test backend.
+    run grep -c 'postgresql-server' <<<"${output}"
+    assert_output 1
+    plan_8514
+    run section 'Integration test backends (disposable, harness only; never installed by the builder)'
+    assert_output --partial 'postgresql-server'
+    plan_8514
     refute_output --partial 'pgdg'
     refute_output --partial 'initdb'
     assert_line --regexp '^  O-19 +'
@@ -255,22 +271,26 @@ expect_real_profile_error() {
     run section Extensions
     assert_line '    mysqli      --with-mysqli'
     assert_line '    pdo_mysql   --with-pdo-mysql'
-    assert_line '    mysqli      existing MySQL support is kept (P03A)'
-    assert_line '    pdo_mysql   existing MySQL support is kept (P03A)'
+    plan_8514
+    run capability mysql
+    assert_line --index 0 --regexp '^  mysql +required +AC-24; kept unchanged \(P03A\)$'
+    assert_line "$(printf '    %-20s%s' extensions: 'mysqli pdo_mysql')"
+    assert_line "$(printf '    %-20s%s' configure: '--with-mysqli --with-pdo-mysql=mysqlnd --with-mysql-sock=/var/lib/mysql/mysql.sock')"
 }
 
-@test "el9: missing mandatory PostgreSQL or MySQL configuration is rejected" {
+@test "el9: missing PostgreSQL or MySQL configuration is rejected" {
+    local contract='<profile-dir>/requirements/el9-8.5.sh: capability'
     copy_real_profiles
     sed -i '/^    --with-pgsql$/d' "${PROFILES}/php/8.5.sh"
     expect_real_profile_error 'bundled extension pgsql needs configure option --with-pgsql'
 
     copy_real_profiles
     sed -i '/^    "pgsql|bundled|/d' "${PROFILES}/php/8.5.sh"
-    expect_real_profile_error 'mandatory extension pgsql is not declared in PHP_EXTENSIONS'
+    expect_real_profile_error "${contract} postgresql requires extension pgsql, which <profile-dir>/php/8.5.sh does not declare"
 
     copy_real_profiles
     sed -i 's/^    "pdo_pgsql|bundled|required|/    "pdo_pgsql|bundled|optional|/' "${PROFILES}/php/8.5.sh"
-    expect_real_profile_error 'mandatory extension pdo_pgsql must be required, not optional'
+    expect_real_profile_error "${contract} postgresql requires extension pdo_pgsql as required, not optional"
 
     copy_real_profiles
     sed -i 's/^    --with-pdo-pgsql$/    --with-pdo-pgsql\n    --with-pdo-pgsql/' "${PROFILES}/php/8.5.sh"
@@ -278,5 +298,101 @@ expect_real_profile_error() {
 
     copy_real_profiles
     sed -i '/^    "mysqli|bundled|/d' "${PROFILES}/php/8.5.sh"
-    expect_real_profile_error 'mandatory extension mysqli is not declared in PHP_EXTENSIONS'
+    expect_real_profile_error "${contract} mysql requires extension mysqli"
+}
+
+@test "el9: complete removal of pdo_pgsql from the PHP profile is rejected (review finding 2)" {
+    copy_real_profiles
+    sed -i '/pdo_pgsql/d; /^    --with-pdo-pgsql$/d' "${PROFILES}/php/8.5.sh"
+    run grep -c 'pdo.pgsql' "${PROFILES}/php/8.5.sh"
+    assert_output 0
+    expect_real_profile_error '<profile-dir>/requirements/el9-8.5.sh: capability postgresql requires extension pdo_pgsql, which <profile-dir>/php/8.5.sh does not declare'
+}
+
+@test "el9: removing libpq-devel and libpq is rejected (review finding 1)" {
+    copy_real_profiles
+    sed -i '/^    "libpq-devel|/d; /^    "libpq|/d' "${PROFILES}/os/el9.sh"
+    run grep -c '"libpq' "${PROFILES}/os/el9.sh"
+    assert_output 0
+    expect_real_profile_error '<profile-dir>/requirements/el9-8.5.sh: capability postgresql requires package libpq-devel, which <profile-dir>/os/el9.sh does not declare'
+}
+
+@test "el9: removing only the libpq runtime library is rejected (review finding 1)" {
+    copy_real_profiles
+    sed -i '/^    "libpq|/d' "${PROFILES}/os/el9.sh"
+    expect_real_profile_error '<profile-dir>/requirements/el9-8.5.sh: capability postgresql requires runtime library libpq, which <profile-dir>/os/el9.sh does not declare'
+}
+
+@test "el9: the requirements contract lists the approved capabilities" {
+    plan_8514
+    assert_success
+    assert_line '  requirements:        profiles/requirements/el9-8.5.sh'
+    run awk '/^  [a-z]/ && $1 !~ /:$/ {print $1, $2}' <<<"$(section 'Requirements contract')"
+    assert_output "$(printf '%s\n' 'tls required' 'images required' 'imap required' 'redis required' \
+        'imagick required' 'memcache required' 'apcu required' 'sodium-argon2 required' \
+        'opcache required' 'mysql required' 'intl-zip-mbstring required' \
+        'process-control required' 'pspell conditional' 'postgresql required')"
+}
+
+@test "el9: O-03 is confirmed evidence, and per-binary resolution stays open" {
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-03 +.*/usr/local library directories.*libpcre2-8'
+    plan_8514
+    run section 'Outstanding observations'
+    refute_line --regexp '^  O-03 '
+    plan_8514
+    run section 'Pending decisions (a documented default applies)'
+    assert_line --regexp '^  D-10 +.*CLI, FPM and extensions'
+}
+
+# --- O-04 package sources, Redis and Valkey (operator evidence and decisions) ------
+
+@test "el9: O-04 repository evidence is recorded as observed, release numbers are not" {
+    plan_8514
+    run section 'Build packages'
+    assert_line --regexp '^    ImageMagick-devel +epel +need: dep-map '
+    assert_line --regexp '^    libargon2-devel +epel +need: upstream '
+    assert_line --regexp '^    libavif-devel +epel +need: upstream '
+    assert_line --regexp '^    libsodium-devel +epel +need: upstream '
+    assert_line --regexp '^    libtidy-devel +epel +need: upstream '
+    assert_line --regexp '^    aspell-devel +crb +need: dep-map '
+    assert_line --regexp '^    oniguruma-devel +crb +need: upstream '
+    assert_line --regexp '^    uw-imap-devel +- +need: dep-map '
+    assert_line '  repository assignments: assumed, except observed for: libargon2-devel libavif-devel libpq-devel libsodium-devel libtidy-devel oniguruma-devel ImageMagick-devel aspell-devel'
+    run grep -E '2007f-30|6\.9\.13\.61|13\.23-3' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
+    assert_failure
+}
+
+@test "el9: the CWP uw-imap-devel package is a candidate, not an approved source" {
+    plan_8514
+    run section 'Repositories'
+    refute_output --partial 'cwp'
+    plan_8514
+    run section 'Pending decisions (a documented default applies)'
+    assert_line --regexp '^  D-1 +.*candidate.*not approved'
+    plan_8514
+    run section 'Blocking items'
+    assert_line --regexp '^  package:uw-imap-devel +'
+    refute_line --regexp '^  D-1 '
+}
+
+@test "el9: Redis support is the phpredis extension; the backend is profile data" {
+    plan_8514
+    run capability redis
+    assert_line --index 0 --regexp '^  redis +required +AC-12; phpredis extension'
+    assert_line "$(printf '    %-20s%s' extensions: redis)"
+    plan_8514
+    run section 'Integration test backends (disposable, harness only; never installed by the builder)'
+    assert_output "$(printf '%s\n' \
+        "$(printf '  %-20s %-20s %-20s %s' redis redis redis-server 'Redis on EL9; future EL10 profiles name valkey and valkey-server')" \
+        "$(printf '  %-20s %-20s %-20s %s' memcache memcached memcached 'disposable instance on a Unix socket')" \
+        "$(printf '  %-20s %-20s %-20s %s' postgresql postgresql-server postgres 'disposable cluster in a throw-away directory')")"
+}
+
+@test "el9: EL9 with PHP 8.5 stays the only supported combination" {
+    run --separate-stderr "${BUILD_SH}" --os el10 plan 8.5.14
+    assert_failure 7
+    run find "${CPB_REPO_ROOT}/profiles" -name '*el10*'
+    assert_output ''
 }

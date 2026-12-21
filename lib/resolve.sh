@@ -18,7 +18,8 @@
 #   CPB_RUNTIME              runtime-library records whose package is selected
 #   CPB_OBSERVED             name|state, observation order
 #   CPB_EXTENSIONS           extension records, profile order
-#   CPB_MANDATORY            name|basis, profile order
+#   CPB_CAPABILITIES         requirements contract records, contract order
+#   CPB_BACKENDS             capability|package|executable|note, profile order
 #   CPB_OPEN_ITEMS           id|status|text, OS profile first
 #   CPB_BLOCKERS             id|text
 #   CPB_COMPLETE             yes | no
@@ -27,7 +28,7 @@ readonly -a CPB_OS_KEYS=(
     OS_ID:scalar OS_NAME:scalar OS_ARCH:scalar OS_LIBDIR:scalar
     OS_REPOSITORIES:array OS_PACKAGES:array OS_RUNTIME_LIBRARIES:array
     OS_OBSERVATION_SOURCE:scalar OS_OBSERVED_PRESENT:array OS_OBSERVED_ABSENT:array
-    OS_OPEN_ITEMS:array
+    OS_TEST_BACKENDS:array OS_OPEN_ITEMS:array
 )
 # The *_REQUIRED and *_NONEMPTY lists are passed by name to _cpb_require_keys.
 # shellcheck disable=SC2034
@@ -41,9 +42,17 @@ readonly -a CPB_PHP_KEYS=(
     PHP_INI_SCAN_DIR:scalar PHP_FPM_CONF:scalar PHP_FPM_POOL_DIR:scalar
     PHP_FPM_USERS_DIR:scalar PHP_SOCKET_DIR:scalar PHP_SERVICE:scalar
     PHP_UNIT_FILE:scalar PHP_CONFIGURE_ARGS:array PHP_UNSUPPORTED_OPTIONS:array
-    PHP_EXTENSIONS:array PHP_MANDATORY_EXTENSIONS:array PHP_BUNDLED_LIBRARIES:array
-    PHP_OPEN_ITEMS:array
+    PHP_EXTENSIONS:array PHP_BUNDLED_LIBRARIES:array PHP_OPEN_ITEMS:array
 )
+
+# Requirements contract: profiles/requirements/<os>-<minor>.sh, maintained by
+# the operator independently of the implementation profiles.
+readonly -a CPB_REQ_KEYS=(REQ_OS:scalar REQ_PHP_MINOR:scalar REQ_CAPABILITIES:array)
+# shellcheck disable=SC2034
+readonly -a CPB_REQ_REQUIRED=(REQ_OS REQ_PHP_MINOR REQ_CAPABILITIES)
+# shellcheck disable=SC2034
+readonly -a CPB_REQ_NONEMPTY=(REQ_CAPABILITIES)
+readonly CPB_CAPABILITY_RE="^[${CPB_LOWER}][${CPB_LOWER}${CPB_DIGIT}-]{0,31}\$"
 # shellcheck disable=SC2034
 readonly -a CPB_PHP_REQUIRED=(
     PHP_MINOR PHP_SUPPORTED_OS PHP_THREAD_SAFETY PHP_SOURCE_URL_PREFIX PHP_PREFIX
@@ -248,7 +257,7 @@ _cpb_read_open_items() {
         _cpb_fields "${label}" "${key}" "${record}" 3 'id|status|text'
         id="${_CPB_F[0]}" status="${_CPB_F[1]}"
         [[ "${id}" =~ ${CPB_ITEM_ID_RE} ]] || _cpb_profile_fail "${label}: invalid open item id '${id}'"
-        _cpb_in "${status}" blocking pending observation ||
+        _cpb_in "${status}" blocking pending observation confirmed ||
             _cpb_profile_fail "${label}: invalid open item status '${status}' for ${id}"
         [[ "${_CPB_F[2]}" =~ ${CPB_TEXT_RE} ]] || _cpb_profile_fail "${label}: open item ${id} needs a text"
         [[ -z "${CPB_ITEM_STATUS[${id}]:-}" ]] || _cpb_profile_fail "${label}: duplicate open item ${id}"
@@ -366,34 +375,6 @@ _cpb_validate_extensions() {
         CPB_EXT_SELECTED[${name}]=no
         [[ "${req}" == optional ]] || CPB_EXT_SELECTED[${name}]=yes
         CPB_EXTENSIONS+=("${record}")
-    done
-}
-
-# _cpb_validate_mandatory <label>: PHP_MANDATORY_EXTENSIONS records
-# operator-approved requirements (name|basis). Each must be declared in
-# PHP_EXTENSIONS as required, so that it cannot be dropped or downgraded by
-# an edit of the extension list alone.
-_cpb_validate_mandatory() {
-    local label="$1" record name basis req
-    local -a items=()
-    local -A seen=()
-    CPB_MANDATORY=()
-    cpb_has PHP_MANDATORY_EXTENSIONS || return 0
-    cpb_get_array PHP_MANDATORY_EXTENSIONS items
-    for record in "${items[@]}"; do
-        _cpb_fields "${label}" PHP_MANDATORY_EXTENSIONS "${record}" 2 'name|basis'
-        name="${_CPB_F[0]}" basis="${_CPB_F[1]}"
-        [[ "${name}" =~ ${CPB_EXT_NAME_RE} ]] ||
-            _cpb_profile_fail "${label}: invalid mandatory extension name '${name}'"
-        [[ -n "${basis}" ]] || _cpb_profile_fail "${label}: mandatory extension ${name} needs a basis"
-        [[ -z "${seen[${name}]:-}" ]] || _cpb_profile_fail "${label}: duplicate mandatory extension ${name}"
-        seen[${name}]=1
-        req="${CPB_EXT_REQUIREMENT[${name}]:-}"
-        [[ -n "${req}" ]] ||
-            _cpb_profile_fail "${label}: mandatory extension ${name} is not declared in PHP_EXTENSIONS"
-        [[ "${req}" == required ]] ||
-            _cpb_profile_fail "${label}: mandatory extension ${name} must be required, not ${req}"
-        CPB_MANDATORY+=("${name}|${basis}")
     done
 }
 
@@ -523,6 +504,122 @@ _cpb_collect_blockers() {
     ((${#CPB_BLOCKERS[@]} == 0)) || CPB_COMPLETE=no
 }
 
+# _cpb_list_items <label> <capability> <kind> <regex> <list>: split a
+# comma-separated contract list ("-" for none) into _CPB_LIST and check
+# every item against <regex>.
+_cpb_list_items() {
+    local label="$1" id="$2" kind="$3" re="$4" csv="$5" item
+    _CPB_LIST=()
+    [[ "${csv}" == - ]] && return 0
+    IFS=',' read -r -a _CPB_LIST <<<"${csv}"
+    ((${#_CPB_LIST[@]} > 0)) || _cpb_profile_fail "${label}: capability ${id}: empty ${kind} list"
+    for item in "${_CPB_LIST[@]}"; do
+        [[ "${item}" =~ ${re} ]] || _cpb_profile_fail "${label}: capability ${id}: invalid ${kind} '${item}'"
+    done
+}
+
+# _cpb_validate_contract <label>: the requirements contract is valid, and
+# the implementation profiles satisfy it: every capability's extensions are
+# declared with a sufficient requirement, its configure arguments are listed,
+# its build packages are declared and selected, and its runtime libraries
+# are declared and selected. Generic: no extension or package name is known
+# to this function.
+_cpb_validate_contract() {
+    local label="$1" record id req exts conf pkgs rts basis item have
+    local php="${CPB_LABEL_PHP}" os="${CPB_LABEL_OS}"
+    local -a items=()
+    local -A seen=() arg_listed=() pkg_declared=() pkg_selected=() rt_declared=() rt_selected=()
+    [[ "$(cpb_get REQ_OS)" == "${CPB_TARGET_OS}" ]] ||
+        _cpb_profile_fail "${label}: REQ_OS '$(cpb_get REQ_OS)' does not match the target ${CPB_TARGET_OS}"
+    [[ "$(cpb_get REQ_PHP_MINOR)" == "${CPB_TARGET_MINOR}" ]] ||
+        _cpb_profile_fail "${label}: REQ_PHP_MINOR '$(cpb_get REQ_PHP_MINOR)' does not match the target ${CPB_TARGET_MINOR}"
+
+    for item in "${CPB_CONFIGURE[@]}"; do arg_listed[${item}]=1; done
+    cpb_get_array OS_PACKAGES items
+    for record in "${items[@]}"; do pkg_declared[${record%%|*}]=1; done
+    for record in "${CPB_SEL_PACKAGES[@]}"; do
+        IFS='|' read -r _ item _ <<<"${record}"
+        pkg_selected[${item}]=1
+    done
+    items=()
+    cpb_has OS_RUNTIME_LIBRARIES && cpb_get_array OS_RUNTIME_LIBRARIES items
+    for record in "${items[@]}"; do rt_declared[${record%%|*}]=1; done
+    for record in "${CPB_RUNTIME[@]}"; do rt_selected[${record%%|*}]=1; done
+
+    CPB_CAPABILITIES=()
+    cpb_get_array REQ_CAPABILITIES items
+    for record in "${items[@]}"; do
+        _cpb_fields "${label}" REQ_CAPABILITIES "${record}" 7 \
+            'capability|requirement|extensions|configure|packages|runtime|basis'
+        id="${_CPB_F[0]}" req="${_CPB_F[1]}" exts="${_CPB_F[2]}" conf="${_CPB_F[3]}"
+        pkgs="${_CPB_F[4]}" rts="${_CPB_F[5]}" basis="${_CPB_F[6]}"
+        [[ "${id}" =~ ${CPB_CAPABILITY_RE} ]] || _cpb_profile_fail "${label}: invalid capability name '${id}'"
+        _cpb_in "${req}" required conditional ||
+            _cpb_profile_fail "${label}: invalid requirement '${req}' for capability ${id}"
+        [[ "${basis}" =~ ${CPB_TEXT_RE} ]] || _cpb_profile_fail "${label}: capability ${id} needs a basis"
+        [[ -z "${seen[${id}]:-}" ]] || _cpb_profile_fail "${label}: duplicate capability ${id}"
+        seen[${id}]=1
+        [[ "${exts}|${conf}|${pkgs}|${rts}" != '-|-|-|-' ]] ||
+            _cpb_profile_fail "${label}: capability ${id} declares nothing"
+
+        _cpb_list_items "${label}" "${id}" 'extension name' "${CPB_EXT_NAME_RE}" "${exts}"
+        for item in "${_CPB_LIST[@]}"; do
+            have="${CPB_EXT_REQUIREMENT[${item}]:-}"
+            [[ -n "${have}" ]] ||
+                _cpb_profile_fail "${label}: capability ${id} requires extension ${item}, which ${php} does not declare"
+            if [[ "${req}" == required && "${have}" != required ]]; then
+                _cpb_profile_fail "${label}: capability ${id} requires extension ${item} as required, not ${have}"
+            elif [[ "${req}" == conditional && "${have}" == optional ]]; then
+                _cpb_profile_fail "${label}: capability ${id} requires extension ${item} as required or conditional, not optional"
+            fi
+        done
+        _cpb_list_items "${label}" "${id}" 'configure argument' "${CPB_CONFIGURE_ARG_RE}" "${conf}"
+        for item in "${_CPB_LIST[@]}"; do
+            [[ -n "${arg_listed[${item}]:-}" ]] ||
+                _cpb_profile_fail "${label}: capability ${id} requires configure argument ${item}, which ${php} does not list"
+        done
+        _cpb_list_items "${label}" "${id}" 'package name' "${CPB_NAME_RE}" "${pkgs}"
+        for item in "${_CPB_LIST[@]}"; do
+            [[ -n "${pkg_declared[${item}]:-}" ]] ||
+                _cpb_profile_fail "${label}: capability ${id} requires package ${item}, which ${os} does not declare"
+            [[ -n "${pkg_selected[${item}]:-}" ]] ||
+                _cpb_profile_fail "${label}: capability ${id} requires package ${item}, which ${os} declares but does not select"
+        done
+        _cpb_list_items "${label}" "${id}" 'runtime library name' "${CPB_NAME_RE}" "${rts}"
+        for item in "${_CPB_LIST[@]}"; do
+            [[ -n "${rt_declared[${item}]:-}" ]] ||
+                _cpb_profile_fail "${label}: capability ${id} requires runtime library ${item}, which ${os} does not declare"
+            [[ -n "${rt_selected[${item}]:-}" ]] ||
+                _cpb_profile_fail "${label}: capability ${id} requires runtime library ${item}, which ${os} declares but does not select"
+        done
+        CPB_CAPABILITIES+=("${record}")
+    done
+}
+
+# _cpb_validate_backends <label>: OS_TEST_BACKENDS names, per contract
+# capability, the disposable backend that the integration harness starts
+# (package and executable). The builder never installs or starts them.
+_cpb_validate_backends() {
+    local label="$1" record cap pkg exe
+    local -a items=()
+    local -A caps=() seen=()
+    CPB_BACKENDS=()
+    for record in "${CPB_CAPABILITIES[@]}"; do caps[${record%%|*}]=1; done
+    cpb_has OS_TEST_BACKENDS || return 0
+    cpb_get_array OS_TEST_BACKENDS items
+    for record in "${items[@]}"; do
+        _cpb_fields "${label}" OS_TEST_BACKENDS "${record}" 4 'capability|package|executable|note'
+        cap="${_CPB_F[0]}" pkg="${_CPB_F[1]}" exe="${_CPB_F[2]}"
+        [[ -n "${caps[${cap}]:-}" ]] ||
+            _cpb_profile_fail "${label}: test backend for ${cap}, which is not a capability of ${CPB_LABEL_REQ}"
+        [[ "${pkg}" =~ ${CPB_NAME_RE} ]] || _cpb_profile_fail "${label}: test backend for ${cap}: invalid package '${pkg}'"
+        [[ "${exe}" =~ ${CPB_NAME_RE} ]] || _cpb_profile_fail "${label}: test backend for ${cap}: invalid executable '${exe}'"
+        [[ -z "${seen[${cap}]:-}" ]] || _cpb_profile_fail "${label}: duplicate test backend for ${cap}"
+        seen[${cap}]=1
+        CPB_BACKENDS+=("${record}")
+    done
+}
+
 # cpb_resolve <profile-root> <label-root> <version> <os-id or empty>
 # <label-root> replaces <profile-root> in diagnostics and output, so that no
 # host-specific path appears in the plan.
@@ -540,18 +637,23 @@ cpb_resolve() {
     CPB_LABEL_OS="${lroot}/os/${CPB_TARGET_OS}.sh"
     CPB_LABEL_PHP="${lroot}/php/${CPB_TARGET_MINOR}.sh"
     CPB_LABEL_VERSIONS="${lroot}/php/${CPB_TARGET_MINOR}.versions"
+    CPB_LABEL_REQ="${lroot}/requirements/${CPB_TARGET_OS}-${CPB_TARGET_MINOR}.sh"
     local os_file="${root}/os/${CPB_TARGET_OS}.sh"
     local php_file="${root}/php/${CPB_TARGET_MINOR}.sh"
     local versions_file="${root}/php/${CPB_TARGET_MINOR}.versions"
     _cpb_profile_file "${os_file}" "${CPB_LABEL_OS}"
     _cpb_profile_file "${php_file}" "${CPB_LABEL_PHP}"
     _cpb_profile_file "${versions_file}" "${CPB_LABEL_VERSIONS}"
+    local req_file="${root}/requirements/${CPB_TARGET_OS}-${CPB_TARGET_MINOR}.sh"
+    _cpb_profile_file "${req_file}" "${CPB_LABEL_REQ}"
 
     cpb_profile_reset
     cpb_profile_read "${os_file}" "${CPB_LABEL_OS}" "${CPB_OS_KEYS[@]}"
     cpb_profile_read "${php_file}" "${CPB_LABEL_PHP}" "${CPB_PHP_KEYS[@]}"
+    cpb_profile_read "${req_file}" "${CPB_LABEL_REQ}" "${CPB_REQ_KEYS[@]}"
     _cpb_require_keys "${CPB_LABEL_OS}" CPB_OS_REQUIRED CPB_OS_NONEMPTY
     _cpb_require_keys "${CPB_LABEL_PHP}" CPB_PHP_REQUIRED CPB_PHP_NONEMPTY
+    _cpb_require_keys "${CPB_LABEL_REQ}" CPB_REQ_REQUIRED CPB_REQ_NONEMPTY
     _cpb_scan_cwp_locations
 
     declare -gA CPB_ITEM_STATUS=()
@@ -561,7 +663,6 @@ cpb_resolve() {
     _cpb_read_open_items "${CPB_LABEL_PHP}" PHP_OPEN_ITEMS
     _cpb_validate_php "${CPB_LABEL_PHP}"
     _cpb_validate_extensions "${CPB_LABEL_PHP}"
-    _cpb_validate_mandatory "${CPB_LABEL_PHP}"
 
     cpb_manifest_read "${versions_file}" "${CPB_LABEL_VERSIONS}" "${CPB_TARGET_MINOR}"
     local listed
@@ -574,6 +675,8 @@ cpb_resolve() {
 
     _cpb_select_packages
     _cpb_select_runtime_and_observations
+    _cpb_validate_contract "${CPB_LABEL_REQ}"
+    _cpb_validate_backends "${CPB_LABEL_OS}"
     _cpb_collect_blockers
 }
 
@@ -616,8 +719,14 @@ cpb_resolve_dump() {
             ;;
         esac
     done
-    for record in "${CPB_MANDATORY[@]}"; do
-        printf 'mandatory %s %s\n' "${record%%|*}" "${record#*|}"
+    for record in "${CPB_CAPABILITIES[@]}"; do
+        IFS='|' read -r name req source version pin state open <<<"${record}"
+        printf 'capability %s %s ext=%s configure=%s packages=%s runtime=%s\n' \
+            "${name}" "${req}" "${source}" "${version}" "${pin}" "${state}"
+    done
+    for record in "${CPB_BACKENDS[@]}"; do
+        IFS='|' read -r name source version _ <<<"${record}"
+        printf 'backend %s %s %s\n' "${name}" "${source}" "${version}"
     done
     for record in "${CPB_BLOCKERS[@]}"; do
         printf 'blocker %s %s\n' "${record%%|*}" "${record#*|}"

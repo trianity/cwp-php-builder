@@ -38,6 +38,7 @@ section() {
 @test "plan: a complete plan is still not declared execution-ready" {
     sed -i '/c-client/d; /"FX-1|/d' "${PROFILES}/os/el9.sh"
     sed -i '/"imap|/d; /"memcache|/d' "${PROFILES}/php/8.5.sh"
+    sed -i '/^    "mail|/d; s/|apcu,memcache|/|apcu|/' "${PROFILES}/requirements/el9-8.5.sh"
     run_fixture_plan 8.5.14
     assert_success
     run section Status
@@ -185,9 +186,7 @@ section() {
         '    memcache    pecl  required     8.2      pin: pending  open: FX-3' \
         '    imap        git   conditional  1.1.2    pin: pending  open: FX-1' \
         '  optional, not selected:' \
-        '    memcached   pecl' \
-        '  mandatory (approved requirements):' \
-        '    none')"
+        '    memcached   pecl')"
 }
 
 @test "plan: build and verification phases are listed with their roadmap prompt" {
@@ -428,4 +427,29 @@ run_with_stubs() {
     ((EUID != 0)) || skip 'the test suite runs as root'
     run_fixture_plan 8.5.14
     assert_success
+}
+
+@test "plan: the requirements contract is shown with its capabilities" {
+    run_fixture_plan 8.5.14
+    assert_success
+    assert_line '  requirements:        <profile-dir>/requirements/el9-8.5.sh'
+    run section 'Requirements contract'
+    assert_line '  status:              declared by the profiles; nothing is verified on a host by plan'
+    assert_line "$(printf '  %-20s %-12s %s' tls required 'fixture: TLS requirement')"
+    assert_line "$(printf '    %-20s%s' 'runtime libraries:' openssl-libs)"
+    assert_line "$(printf '  %-20s %-12s %s' mail conditional 'fixture: conditional on FX-1')"
+}
+
+@test "plan: integration test backends are listed as harness-only" {
+    run_fixture_plan 8.5.14
+    assert_success
+    run section 'Integration test backends (disposable, harness only; never installed by the builder)'
+    assert_success
+    assert_output "$(printf '  %-20s %-20s %-20s %s' cache memcached memcached 'fixture disposable backend')"
+}
+
+@test "plan: confirmed observations have their own section" {
+    run_fixture_plan 8.5.14
+    run section 'Confirmed observations'
+    assert_output '  FX-4                    fixture: confirmed observation'
 }
