@@ -48,7 +48,7 @@ readonly -a CPB_ACTIVATION_PHASES=(
 readonly -a CPB_VERIFY_PHASES=(
     'stage_verify|version, NTS, CLI start, PCRE JIT, no NEEDED libpcre2, OpenSSL 3, ldd ownership, each extension (P06-P08)'
     'candidate_test|php-fpm -t, php -m and FastCGI requests to an isolated temporary FPM instance (P10)'
-    'live_verify|service active, pools, sockets, FastCGI, CLI, CWP panel PHP unchanged (P11A)'
+    'live_verify|service active, pools, sockets, FastCGI, CLI; CWP panel PHP: both panel FPM services not restarted, mapped libraries, hashes and linker configuration unchanged, panel answers (P11A)'
     'verify|post-install suite against the live installation (P11A)'
 )
 

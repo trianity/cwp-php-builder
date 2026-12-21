@@ -322,7 +322,7 @@ Activation phases (activate <build-id>, journaled, separate from the build)
 Verification phases
   stage_verify    version, NTS, CLI start, PCRE JIT, no NEEDED libpcre2, OpenSSL 3, ldd ownership, each extension (P06-P08)
   candidate_test  php-fpm -t, php -m and FastCGI requests to an isolated temporary FPM instance (P10)
-  live_verify     service active, pools, sockets, FastCGI, CLI, CWP panel PHP unchanged (P11A)
+  live_verify     service active, pools, sockets, FastCGI, CLI; CWP panel PHP: both panel FPM services not restarted, mapped libraries, hashes and linker configuration unchanged, panel answers (P11A)
   verify          post-install suite against the live installation (P11A)
 
 Blocking items
@@ -351,8 +351,6 @@ Pending decisions (a documented default applies)
 
 Outstanding observations
   O-05                    rpm -V libavif libavif-devel on a production server (D-7)
-  O-06                    cwpsvc user and group exist
-  O-07                    CWP panel PHP binary, service and linkage
   O-12                    CWP Monit template for php-fpm85 and whether Monit is installed
   O-10                    compiled-in MySQL socket /var/lib/mysql/mysql.sock exists on target servers
 
@@ -360,5 +358,8 @@ Confirmed observations
   O-01                    installed on the baseline: gcc, gcc-c++, make, autoconf, libxml2-devel, libcurl-devel and libc-client (matching uw-imap-devel); every other selected devel package is missing. Declarations stay complete; check (P04) classifies each package
   O-03                    CWP adds the /usr/local library directories (lib, lib64) and /usr/lib to the linker path (cwp-php-libs.conf, cwpsecure-tools.conf); the cache lists a /usr/local copy of libpcre2-8 besides /lib64; libssl and libcrypto 3 resolve to /lib64. Exposure only, not per-binary resolution (D-5 answered)
   O-04                    EPEL: ImageMagick-devel, libargon2-devel, libavif-devel, libsodium-devel, libtidy-devel; CRB: aspell-devel, oniguruma-devel; CWP repository: uw-imap-devel; all x86_64. Availability only
+  O-06                    cwpsvc user and group exist on the test server (nologin shell, home under the CWP tree); identities are resolved through NSS at run time, never hard-coded, never created or changed by the builder
+  O-07                    panel PHP: cwp-phpfpm and cwpsrv-phpfpm run the same CWP php-fpm (php71 directory) with different configurations, Restart=always, cwp-phpfpm with an AI-Robot OnFailure unit; their running masters map libssl and libcrypto 3 from /usr/lib64 and the CWP libpcre2-8 from the /usr/local library directory: actual runtime dependency confirmed
+  O-20                    panel PHP version is read from the binary: the 8.3 series with external PCRE2 (JIT on) and OpenSSL 3; php71 is a legacy name that a CWP update may change, so neither prefix nor version is ever inferred from it
   O-18                    test server only: one root filesystem shared by /tmp, /var/tmp, /var/lib, /opt and /usr/local/src, about 40 GB free, no noexec, user and group quotas enabled. Layouts differ between providers; not universal, check inspects every host
   O-19                    libpq installed in the version of the AppStream libpq-devel; no PostgreSQL server and no PGDG packages; only libpq-devel needs installing. External repository configuration unverified

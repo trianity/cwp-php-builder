@@ -468,3 +468,9 @@ run_with_stubs() {
     run section 'Confirmed observations'
     assert_output '  FX-4                    fixture: confirmed observation'
 }
+
+@test "plan: live verification protects the CWP panel PHP" {
+    run_fixture_plan 8.5.14
+    run section 'Verification phases'
+    assert_line '  live_verify     service active, pools, sockets, FastCGI, CLI; CWP panel PHP: both panel FPM services not restarted, mapped libraries, hashes and linker configuration unchanged, panel answers (P11A)'
+}

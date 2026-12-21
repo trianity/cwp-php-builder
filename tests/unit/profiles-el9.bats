@@ -165,7 +165,7 @@ capability() {
     for id in package:uw-imap-devel pin:imap pin:redis pin:imagick pin:apcu pin:memcache pin:pspell; do
         assert_line --regexp "^  ${id} +"
     done
-    for id in D-1 Q-01 Q-02 Q-03 Q-07 Q-09 Q-10 D-2 D-4 D-6 D-8 D-10 O-01 O-05 O-06 O-07 O-10 O-12; do
+    for id in D-1 Q-01 Q-02 Q-03 Q-07 Q-09 Q-10 D-2 D-4 D-6 D-8 D-10 O-01 O-05 O-06 O-07 O-10 O-12 O-20; do
         assert_line --regexp "^  ${id} +"
     done
 }
@@ -173,6 +173,9 @@ capability() {
 @test "el9: no implicit CWP prerequisite appears in the plan" {
     plan_8514
     assert_success
+    # Confirmed observations may describe the CWP panel; nothing else may
+    # depend on CWP trees or services.
+    run awk '/^Confirmed observations$/ {skip = 1; next} skip && /^$/ {skip = 0; next} !skip {print}' <<<"${output}"
     refute_output --partial '/usr/local/cwp'
     refute_output --partial 'cwpsrv'
     refute_output --partial 'php-fpm_conf'
@@ -438,4 +441,29 @@ expect_real_profile_error() {
     plan_8514
     run section 'Pending decisions (a documented default applies)'
     assert_line --regexp '^  Q-09 +workspace: /var/lib/cwp-php-builder/work \(default\), or an explicitly configured alternative'
+}
+
+@test "el9: O-07 and O-20 are confirmed runtime evidence of the panel PHP" {
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-07 +.*cwp-phpfpm.*cwpsrv-phpfpm.*libpcre2-8.*actual runtime dependency'
+    plan_8514
+    run section 'Outstanding observations'
+    refute_line --regexp '^  O-(07|20) '
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-20 +panel PHP version is read from the binary.*legacy name'
+    run grep -E '3\.5\.10|0\.14\.0' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
+    assert_failure
+}
+
+@test "el9: O-06 is confirmed without numeric identities" {
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-06 +cwpsvc user and group exist.*resolved through NSS'
+    plan_8514
+    run section 'Outstanding observations'
+    refute_line --regexp '^  O-06 '
+    run grep -E '\b(987|986)\b' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
+    assert_failure
 }
