@@ -103,6 +103,16 @@ Each observation is one small read-only command. Run them **one at a time**; the
 
 Priority: **P1** blocks Prompt 02/03 design, **P2** needed before the first VPS install, **P3** needed before production rollout.
 
+**Answered in V1 (December 2026, disposable EL9 CWP test server), recorded as confirmed evidence** in `profiles/os/el9.sh` and [dependency-strategy.md](dependency-strategy.md):
+
+| ID | Result |
+| --- | --- |
+| O-01 | Installed: `gcc gcc-c++ make autoconf libxml2-devel libcurl-devel libc-client`; every other selected devel package missing (§3.4 of the strategy) |
+| O-03 | CWP adds the `/usr/local` library directories and `/usr/lib` to the linker path; the cache lists a `/usr/local` copy of `libpcre2-8` besides `/lib64`; OpenSSL 3 from `/lib64`. Exposure, not per-binary resolution (strategy §10) |
+| O-04 | EPEL: ImageMagick-devel, libargon2-devel, libavif-devel, libsodium-devel, libtidy-devel, re2c; CRB: aspell-devel, oniguruma-devel; CWP repository: uw-imap-devel |
+| O-18 | Test server only: one XFS root filesystem shared by all build locations, no `noexec`, quotas enabled; not universal (strategy §11) |
+| O-19 | `libpq` installed, matching the AppStream `libpq-devel`; no PostgreSQL server, no PGDG packages |
+
 | ID | Pri | Where | Question | Why it matters | Command (read-only) | Expected output | Effect on architecture |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **O-03** | P1 | snapshot 03, then one production server | Does the dynamic linker search `/usr/local/lib*`, and which `libpcre2-8`/`libssl`/`libcrypto` does it know? | Defines the clean baseline for "no global library changes" and shows whether a fresh CWP already exposes `/usr/local/lib` (incident mechanism, transitive PCRE2 risk) | `grep -rH . /etc/ld.so.conf /etc/ld.so.conf.d/ ; ldconfig -p \| grep -E 'libpcre2-8\|libssl\.so\|libcrypto\.so'` | Clean EL9: only `include ld.so.conf.d/*.conf` plus RPM-owned files; libraries only in `/lib64`. A `/usr/local/lib` entry means CWP adds it | If present at baseline: AC-14 must also assert nothing new appears under `/usr/local/lib*`, and verify must check `ldd` resolution per artefact. Decides D-5 |
@@ -124,8 +134,8 @@ Priority: **P1** blocks Prompt 02/03 design, **P2** needed before the first VPS 
 | O-19 | P2 | snapshot 03, then target servers | Which repository provides the PostgreSQL client library, in which version, and is another PostgreSQL client or repository present? **V1 answered the first two**: `libpq` and `libpq-devel` 13 from `appstream`, with `pg_config`, `libpq-fe.h`, `libpq.so` and `libpq.pc`. Open: other clients or repositories on target servers | `pgsql`/`pdo_pgsql` are required (P03A); PHP 8.5.14 needs `libpq >= 10` found through pkg-config | `rpm -q libpq libpq-devel postgresql; dnf -C -q repoquery --qf '%{name}-%{evr} %{repoid}' libpq libpq-devel; dnf -C -q repolist` | `libpq-devel` available from `appstream`, version ≥ 10; no PostgreSQL repository besides the distribution | Confirms the assumed repository of `libpq-devel`; a different provider needs an operator decision (D-9) |
 | O-16 | P3 | production server | What does the production unit look like? | Type, PIDFile, command line used by Monit | `systemctl cat php-fpm85` | Upstream template with prefix substituted | Template for unit rendering |
 
-**Single most important next command** (snapshot `03-cwppro-clean-firewall`, read-only): **O-03**
+**Next command** (snapshot `03-cwppro-clean-firewall`, read-only): **O-07**, the CWP panel PHP and its linkage, the baseline for the before/after comparison now that O-03 confirmed the CWP linker path:
 
 ```bash
-grep -rH . /etc/ld.so.conf /etc/ld.so.conf.d/ ; ldconfig -p | grep -E 'libpcre2-8|libssl\.so|libcrypto\.so'
+systemctl list-units --type=service --all | grep -iE 'php|cwp'
 ```

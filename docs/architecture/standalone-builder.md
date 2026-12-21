@@ -120,7 +120,7 @@ Profiles are Bash-syntax files containing only literal assignments. They are own
 /opt/alt/php-fpm85/usr.failed-<operation-id>   failed candidate, kept for diagnosis
 ```
 
-The workspace lives under `/var/lib`, not `/tmp`, to avoid `noexec` mounts and tmpfs size limits (O-18). The alternative `/usr/local/src/cwp-php-builder` was evaluated in P03 and not adopted ([dependency-strategy.md §7](dependency-strategy.md#7-workspace-location-q-09), Q-09).
+The workspace lives under `/var/lib`, not `/tmp`, to avoid `noexec` mounts and tmpfs size limits. An explicitly configured alternative workspace is supported; `check` validates any workspace dynamically, since layouts differ between providers (O-18 describes the test server only). The workspace may be on another filesystem than `/opt/alt`; the candidate, previous and failed trees are always on the filesystem of the live prefix, and activation is a rename, never a copy ([dependency-strategy.md §11](dependency-strategy.md#11-filesystems-and-storage-o-18-for-p04)). The alternative `/usr/local/src/cwp-php-builder` was evaluated in P03 and not adopted ([dependency-strategy.md §7](dependency-strategy.md#7-workspace-location-q-09), Q-09).
 
 ## 5. Execution phases
 
@@ -151,8 +151,8 @@ These are the phases of `build`. Since P03A the build ends with a validated, ide
 | Phase | Inputs | Preconditions | Outputs / postconditions | Fails when | Side effects | Recovery |
 | --- | --- | --- | --- | --- | --- | --- |
 | resolve | version argument, profiles | support matrix lists `(os, minor)` | Resolved plan: tarball url+sha256, options, extensions, packages | unknown version, unsupported pair, invalid profile | none | fix input |
-| preflight | plan | root; EL9 x86_64; lock acquired; repos enabled; free disk ≥ threshold; `cwpsvc` exists; no `usr.new-*` leftovers of a crashed run | report | any check fails | lock file | none needed |
-| packages | package list | preflight passed | every listed RPM installed (`rpm -q` passes) | dnf error, missing repo | RPMs installed (additive, recorded in manifest) | rerun; never removes RPMs |
+| preflight | plan | root; EL9 x86_64; lock acquired; repos enabled; package state per selected package (installed and compatible, installed but incompatible, missing but available, missing and unavailable, conflicting) without assuming a prior CWP selector run; per-filesystem storage, inodes, `noexec`, read-only, quotas and SELinux for every write location; `cwpsvc` exists; no unfinished journal or `usr.new-*` leftovers | report | any check fails, with an actionable diagnostic | lock file | none needed |
+| packages | package list | preflight passed | every missing listed RPM installed with signature checks; compatible installed RPMs left alone (idempotent) | dnf error, missing repo | RPMs installed (additive, recorded in manifest) | rerun; never removes RPMs |
 | fetch | urls, sha256 | network | `cache/<sha256>` present and verified | HTTP error, hash mismatch | cache files | rerun; corrupt cache entry deleted |
 | configure | source, options, clean env | packages present | `Makefile`; options logged | configure error | workspace only | rerun |
 | compile | build tree, jobs | configure passed | `sapi/cli/php`, `sapi/fpm/php-fpm` | compiler error, OOM | workspace only | rerun with fewer jobs |
@@ -213,11 +213,13 @@ The open question of whether CWP's UI edits `php.ini` (O-13) can change the firs
 | Rollback | Previous tree kept as `usr.prev-<id>`; `rollback` swaps it back and runs `verify`. Shared config files restored from `backups/` |
 | Security | HTTPS only, sha256 for every artefact, no `curl -k`, safe extraction (`tar --no-same-owner`, reject absolute paths and `..`), no `eval`, no sourcing of downloaded content |
 | Privileges | Root is required for packages and activation. `plan` and unit tests run unprivileged |
+| Linker | The global linker configuration is preserved: CWP's `/usr/local` library path (O-03) and CWP-provided libraries are never changed or removed; the builder adds no linker path and runs no `ldconfig`. Actual resolution is verified per binary (AC-14) |
 | Global state | Writes limited to: RPM installs, `/var/lib/cwp-php-builder`, `/opt/alt/php-fpm85/*`, the unit file and drop-in, `/etc/csf/csf.pignore`, `/etc/monit.d/php-fpm85`, `/usr/local/apache/conf.d/php-fpm.conf` (only if absent). Everything else is a test failure |
 
 ## 7. Extending to EL10 and PHP 8.6
 
-- Add `profiles/os/el10.sh` (package names, repos: e.g. Valkey instead of Redis is not our concern) and `profiles/php/8.6.sh`; add the pair to `support-matrix` only after its integration test passes.
+- Add `profiles/os/el10.sh`, `profiles/php/8.6.sh` and a requirements contract `profiles/requirements/el10-<minor>.sh`; add the pair to `support-matrix` only after its integration test passes.
+- Redis support is the phpredis extension (`redis`, `redis.so`, class `Redis`); the server is not a builder dependency. On EL10 the disposable test backend is Valkey: the EL10 profile names `valkey` and `valkey-server` in `OS_TEST_BACKENDS`, and no code changes. EL10 is not enabled in P03.
 - Extension profiles declare `SUPPORTED_PHP="8.4 8.5"` style ranges; resolve fails for unsupported combinations instead of building and hoping.
 - Core `lib/` code never branches on version numbers; differences live in profiles. If a real behaviour difference appears (for example OPcache built-in since 8.5), it becomes a named capability flag in the PHP profile (`OPCACHE_BUILTIN=1`).
 - Existing `hooks/el10/*` and `hooks/el9/8.6/*` are not support evidence; the matrix starts with `el9 8.5` only.
@@ -252,7 +254,7 @@ These need an operator decision; each has a recommended default.
 | Q-06 | Where the builder lives on servers | Git checkout at a tagged commit, e.g. `/opt/cwp-php-builder`, never under `/usr/local/src` |
 | Q-07 | Is PSpell part of the milestone profile? | Yes, as in the current 8.5 selection |
 | Q-08 | Keep `exe:…/usr/bin/php` in `csf.pignore` in addition to CWP's `php-fpm` entry? | Yes (current operator practice) |
-| Q-09 | Workspace location | `/var/lib/cwp-php-builder/work` (P03 evaluation, [dependency-strategy.md §7](dependency-strategy.md#7-workspace-location-q-09)); confirm with O-18 |
+| Q-09 | Workspace location | `/var/lib/cwp-php-builder/work` by default, or an explicitly configured alternative validated by `check` ([dependency-strategy.md §7](dependency-strategy.md#7-workspace-location-q-09), §11) |
 | Q-10 | Which RPM-owned and builder-owned files does the CWP Security Audit report? | Measure on the test server after a build; never hide alerts ([dependency-strategy.md §5](dependency-strategy.md#5-cwp-security-audit)) |
 | Q-11 | Activation policy for unknown processes that use the target PHP (section 12) | `abort`: report them and do not activate |
 | Q-12 | Default drain timeout per integration | 120 s for queue workers, 300 s for Horizon; every value configurable and bounded |

@@ -10,8 +10,9 @@ Status: **implemented in P03** (`lib/profile.sh`, `lib/matrix.sh`, `lib/version.
 | `profiles/os/<os-id>.sh` | profile | OS identity, repositories, packages, runtime library strategy, V1 observations, OS open items |
 | `profiles/php/<minor>.sh` | profile | supported OS ids, CWP layout, configure arguments, unsupported options, extensions, bundled libraries, PHP open items |
 | `profiles/php/<minor>.versions` | line table | exact releases of one minor version: version, sha256, HTTPS URL |
+| `profiles/requirements/<os-id>-<minor>.sh` | contract | the operator's requirements for one supported target: capabilities with their extensions, configure arguments, build packages and runtime libraries (§5.3) |
 
-Each fact has exactly one owner. There is no layering, inheritance, override or precedence between files: a key is defined in one file, once. Where two files must agree (support matrix and `PHP_SUPPORTED_OS`, profile name and `OS_ID`/`PHP_MINOR`, manifest URLs and `PHP_SOURCE_URL_PREFIX`), a disagreement is an error (`conflicting declarations`). Nothing is merged.
+Each fact has exactly one owner. The requirements contract is owned by the operator; the OS and PHP profiles are the implementation that must satisfy it. There is no layering, inheritance, override or precedence between files: a key is defined in one file, once. Where two files must agree (support matrix and `PHP_SUPPORTED_OS`, profile name and `OS_ID`/`PHP_MINOR`, manifest URLs and `PHP_SOURCE_URL_PREFIX`), a disagreement is an error (`conflicting declarations`). Nothing is merged.
 
 ## 2. Trust boundary
 
@@ -49,7 +50,8 @@ Without `--os`, the OS is the only one the matrix lists for the requested minor;
 | `OS_PACKAGES` | records | yes, non-empty | `name\|class\|repo\|repo-basis\|need-basis\|for` (§4.1) |
 | `OS_RUNTIME_LIBRARIES` | records | no | `name\|strategy\|repo\|provided-by\|note` (§4.2) |
 | `OS_OBSERVATION_SOURCE` | scalar | if observations are listed | free text naming the observation |
-| `OS_OBSERVED_PRESENT`, `OS_OBSERVED_ABSENT` | arrays | no | package names; a name may not be in both |
+| `OS_OBSERVED_PRESENT`, `OS_OBSERVED_ABSENT` | arrays | no | package names; a name may not be in both. A name counts as needed when it is a selected package or the runtime library of one. Declarations stay complete whatever the baseline has installed |
+| `OS_TEST_BACKENDS` | records | no | `capability\|package\|executable\|note`: the disposable backend the integration harness starts for a contract capability (for example `redis\|redis\|redis-server`; Valkey on EL10). Never installed or started by the builder. One per capability; the capability must exist in the contract |
 | `OS_OPEN_ITEMS` | records | no | `id\|status\|text` (§6) |
 
 Records are array elements whose fields are separated by `|`. The field count is exact; empty fields are kept.
@@ -83,7 +85,6 @@ A package whose tokens are all unmet is not selected and appears under "Declared
 | `PHP_CONFIGURE_ARGS` | array | yes, non-empty | §5.1 |
 | `PHP_UNSUPPORTED_OPTIONS` | records | no | `option\|reason`; unique |
 | `PHP_EXTENSIONS` | records | yes, non-empty | §5.2 |
-| `PHP_MANDATORY_EXTENSIONS` | records | no | `name\|basis` (§5.3) |
 | `PHP_BUNDLED_LIBRARIES` | records | no | `name\|note` |
 | `PHP_OPEN_ITEMS` | records | no | `id\|status\|text` (§6) |
 
@@ -109,13 +110,33 @@ Compiler and linker variables (`CFLAGS`, `LDFLAGS`, `LD_*`) are not configure ar
 
 Memcache and Memcached are different extensions and are listed separately. Memcache stays `required` while Q-01 is open.
 
-### 5.3 Mandatory extensions
+### 5.3 Requirements contract
 
-`PHP_MANDATORY_EXTENSIONS` records operator-approved requirements as `name|basis`, for example PostgreSQL (`pgsql`, `pdo_pgsql`) for a planned Laravel application, and the existing MySQL support (`mysqli`, `pdo_mysql`). Each name must be declared in `PHP_EXTENSIONS` with requirement `required`; a mandatory bundled extension also needs its configure option (§5.2). So dropping `--with-pgsql`, deleting the `pgsql` record or downgrading `pdo_pgsql` to `optional` is rejected (exit `8`). Removing a mandatory extension needs two edits, the record here and the extension, and is a decision that must be recorded. The basis must be non-empty; names are unique.
+`profiles/requirements/<os-id>-<minor>.sh` is required for every pair in the support matrix (a missing file is exit `8`). It is maintained by the operator, independently of the implementation profiles, so that an edit of the OS or PHP profile alone cannot drop a required capability.
+
+| Key | Type | Required | Rule |
+| --- | --- | --- | --- |
+| `REQ_OS` | scalar | yes | equals the target OS id |
+| `REQ_PHP_MINOR` | scalar | yes | equals the target minor version |
+| `REQ_CAPABILITIES` | records | yes, non-empty | `capability\|requirement\|extensions\|configure\|packages\|runtime\|basis` |
+
+- `capability`: unique lower-case name, for example `postgresql`. `requirement`: `required` or `conditional`. `basis`: non-empty, naming the acceptance criteria and operator decisions.
+- `extensions`, `configure`, `packages`, `runtime`: comma-separated lists, `-` for none; at least one is not `-`. Configure arguments are exact array elements (`--with-pdo-mysql=mysqlnd`).
+
+The resolver checks, generically and without knowing any extension or package name, that the profiles satisfy every capability:
+
+| Contract entry | Must hold in the profiles |
+| --- | --- |
+| extension | declared in `PHP_EXTENSIONS`; `required` for a required capability, `required` or `conditional` for a conditional one |
+| configure argument | listed in `PHP_CONFIGURE_ARGS` (repeats are already conflicts, §5.1) |
+| build package | declared in `OS_PACKAGES` and selected |
+| runtime library | declared in `OS_RUNTIME_LIBRARIES` and selected (its providing package is selected) |
+
+So removing `pdo_pgsql` completely from the PHP profile, removing `libpq-devel` and `libpq`, or only `libpq`, from the OS profile is rejected with exit `8`. Removing or weakening a capability requires a change of the contract itself, which is an operator decision to be recorded in its basis and in the pull request. The plan prints the contract with each capability; "declared by the profiles" never means verified on a host.
 
 ## 6. Open items
 
-`id|status|text`, with ids such as `Q-01`, `D-1` or `O-04` (one to three capitals, dash, one to three digits), unique across both profiles. `status` is `blocking` (the plan is not complete), `pending` (a documented default applies) or `observation` (operator observation outstanding). The plan prints them in separate sections; it never reports a pending item as resolved.
+`id|status|text`, with ids such as `Q-01`, `D-1` or `O-04` (one to three capitals, dash, one to three digits), unique across both profiles. `status` is `blocking` (the plan is not complete), `pending` (a documented default applies, or the item is not yet resolved but does not block on its own), `observation` (operator observation outstanding) or `confirmed` (operator observation recorded as evidence, with its limits stated in the text). The plan prints them in separate sections; it never reports a pending item as resolved.
 
 ## 7. Version manifest
 

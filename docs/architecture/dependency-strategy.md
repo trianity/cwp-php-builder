@@ -1,6 +1,6 @@
 # Dependency strategy: EL9 / PHP 8.5.14
 
-Status: **decided for P03**, encoded in `profiles/os/el9.sh` and `profiles/php/8.5.sh` and printed by `./build.sh plan 8.5.14`. Profile format: [profiles.md](profiles.md). Background inventory: [dependency-map.md](dependency-map.md). Evidence tags **[R] [H] [X] [A] [U]**, finding IDs **F-xx** and observation IDs **O-xx** as in [repository-audit.md](repository-audit.md) and [cwp-compatibility.md §6](cwp-compatibility.md#6-missing-observations).
+Status: **decided for P03**, encoded in `profiles/requirements/el9-8.5.sh` (operator requirements contract), `profiles/os/el9.sh` and `profiles/php/8.5.sh`, and printed by `./build.sh plan 8.5.14`. Profile format: [profiles.md](profiles.md). Background inventory: [dependency-map.md](dependency-map.md). Evidence tags **[R] [H] [X] [A] [U]**, finding IDs **F-xx** and observation IDs **O-xx** as in [repository-audit.md](repository-audit.md) and [cwp-compatibility.md §6](cwp-compatibility.md#6-missing-observations).
 
 ## 1. Three kinds of evidence, kept apart
 
@@ -9,10 +9,10 @@ Status: **decided for P03**, encoded in `profiles/os/el9.sh` and `profiles/php/8
 | **Upstream requirement** | The verified PHP 8.5.14 release archive (sha256 and signature checked, §2), read only, never built or run | `need-basis` `upstream` |
 | **Builder requirement** | The builder's own phases (for example `tar` and `xz` to unpack the archive) | `need-basis` `builder` |
 | **Documented, not re-verified** | [dependency-map.md](dependency-map.md), derived from the legacy scripts | `need-basis` `dep-map` |
-| **Confirmed observation** | V1 on the disposable EL9 CWP test server, December 2026: one partial `rpm -q` of the toolchain, and the availability and contents of `libpq`/`libpq-devel` | `OS_OBSERVED_PRESENT` / `OS_OBSERVED_ABSENT`; the plan prints `V1: installed` or `not observed` |
-| **Assumption** | Repository assignments, runtime package names | `repo-basis` `assumed`; the plan states `repository assignments: assumed, except observed for: libpq-devel` |
+| **Confirmed observation** | V1 on the disposable EL9 CWP test server, December 2026: toolchain query, O-01 (installed packages), O-03 (linker), O-04 (repositories), O-18 (filesystems), O-19 (PostgreSQL), D-1 package contents and signatures | `OS_OBSERVED_PRESENT` / `OS_OBSERVED_ABSENT` (the plan prints `V1: installed`, `absent` or `not observed`); `repo-basis` `observed`; open items with status `confirmed` |
+| **Assumption** | Repository assignments not covered by O-04, runtime package names | `repo-basis` `assumed`; the plan lists the observed exceptions |
 
-Observations are point-in-time and partial. Presence of a package does not prove it is needed, and absence does not prove it is not; the plan therefore classifies V1 results against the computed requirements (installed and needed, installed and not needed, absent and needed, absent and not needed) and never reports a prerequisite as satisfied. The `check` command (P04) re-checks every package on the target host.
+Observations are point-in-time and partial, and come from one disposable test server. Observed RPM versions and releases are recorded here for traceability, never in the profiles, so that OS updates do not invalidate them. Availability of a package does not imply that it is installed, compatible, or that its repository is trusted. Presence of a package does not prove it is needed, and absence does not prove it is not; the plan therefore classifies V1 results against the computed requirements (installed and needed, installed and not needed, absent and needed, absent and not needed) and never reports a prerequisite as satisfied. The `check` command (P04) re-checks every package on the target host.
 
 ## 2. Toolchain, from the release archive
 
@@ -30,24 +30,30 @@ The archive `php-8.5.14.tar.xz` was downloaded once to a scratch directory, its 
 | `cmake` | **Not needed** | no library is built from source |
 | `gettext-devel` | **Not needed** | glibc provides `libintl.h` and `bindtextdomain` for `--with-gettext` |
 
-V1 found `automake` installed (not needed) and `libtool bison re2c cmake` absent (not needed). This corrects the toolchain row of the dependency map, which was taken from a legacy PHP 8.4 script.
+V1 found `automake` installed (not needed) and `libtool bison re2c cmake` absent (not needed); O-04 showed `re2c` available from EPEL, which is not needed either. This corrects the toolchain row of the dependency map, which was taken from a legacy PHP 8.4 script.
 
 ## 3. Libraries
 
-| Library | Decision | Package (repo, assumed) | Runtime strategy | Notes |
+Repository column: **observed** in O-04 or O-19, otherwise assumed.
+
+| Library | Decision | Build package (repository) | Runtime | Notes |
 | --- | --- | --- | --- | --- |
-| PCRE2 | **Bundled** with php-src 8.5.14, JIT on | none | bundled | No `--with-external-pcre`, no system or private PCRE2 (F-01). Symbol interposition D-4 is inspected in P05 |
+| PCRE2 | **Bundled** with php-src 8.5.14, JIT on | none | bundled | No `--with-external-pcre`, no system or private PCRE2 (F-01). The CWP linker path exposes another copy (§10); D-4 and D-10 |
 | OpenSSL 3 | System | `openssl-devel` (appstream) | `openssl-libs`, distribution RPM | No path argument; never `/usr/local/opensslso` (F-05); AC-07 |
 | libzip | System | `libzip-devel` (appstream) | distribution RPM | Replaces any private libzip; the CWP Security Audit alert on `/opt/php-build-deps/lib64/libzip.so.5.5` (§5) concerned such a private copy |
-| libavif | System | `libavif-devel` (epel) | approved-repository RPM | Never a source build into `/usr` (F-06); O-05 checks RPM integrity on production |
-| libsodium | System | `libsodium-devel` (epel) | approved-repository RPM | `--with-sodium`; no PECL libsodium |
-| IMAP / c-client | **Undecided (D-1, blocking)** | `uw-imap-devel` (no approved source) | pending: approved RPM, local versioned RPM, or static private build (§4) | The legacy source was a plain-HTTP CWP repository; O-04 asks which repository could provide it |
-| ImageMagick | System | `ImageMagick-devel` (epel) | approved-repository RPM | For the imagick extension |
-| oniguruma | System | `oniguruma-devel` (crb) | runtime `oniguruma` from appstream | mbstring regex |
+| libavif | System | `libavif-devel` (epel, **observed**, 1.1.1) | approved-repository RPM | Never a source build into `/usr` (F-06); O-05 checks RPM integrity on production |
+| libsodium | System | `libsodium-devel` (epel, **observed**, 1.0.18) | approved-repository RPM | `--with-sodium`; no PECL libsodium |
+| IMAP / c-client | **CWP repository RPMs, preferred candidate (D-1, §3.2)** | `uw-imap-devel` (CWP repository, observed; not an approved repository) | `libc-client`, pending | No private build unless integration fails or provenance cannot be approved |
+| Kerberos | System | `krb5-devel` (appstream) | `krb5-libs`, distribution RPM | GSSAPI for libc-client |
+| ImageMagick | System | `ImageMagick-devel` (epel, **observed**, 6.9.13) | approved-repository RPM | For the imagick extension |
+| oniguruma | System | `oniguruma-devel` (crb, **observed**, 6.9.6) | runtime `oniguruma` from appstream | mbstring regex |
 | ICU | System | `libicu-devel` (appstream) | distribution RPM | intl, with `gcc-c++` |
-| libargon2 | System | `libargon2-devel` (crb) | runtime from appstream | `--with-password-argon2` |
-| libtidy | System | `libtidy-devel` (crb) | approved-repository RPM | `--with-tidy` |
-| libpq (PostgreSQL client) | System | `libpq-devel` (appstream, **observed**) | `libpq`, distribution RPM | `--with-pgsql` and `--with-pdo-pgsql`, operator requirement (§3.1) |
+| libargon2 | System | `libargon2-devel` (epel, **observed**, 20171227; the dependency map assumed crb) | runtime from appstream | `--with-password-argon2` |
+| libtidy | System | `libtidy-devel` (epel, **observed**, 5.8.0; assumed crb before) | approved-repository RPM | `--with-tidy` |
+| aspell | System | `aspell-devel` (crb, **observed**, 0.60.8; assumed appstream before) | from crb | pspell, conditional on Q-07 |
+| libpq (PostgreSQL client) | System | `libpq-devel` (appstream, **observed**) | `libpq`, distribution RPM, installed on the baseline | `--with-pgsql` and `--with-pdo-pgsql`, operator requirement (§3.1) |
+
+The operator requirements contract (`profiles/requirements/el9-8.5.sh`, [profiles.md §5.3](profiles.md#53-requirements-contract)) names, per capability, the build packages and runtime libraries above. Removing one from the OS profile, for example `libpq-devel` or `libpq`, is rejected with exit 8.
 
 ### 3.1 PostgreSQL
 
@@ -56,10 +62,49 @@ Approved operator requirement (Prompt 03A): `pgsql` and `pdo_pgsql` are required
 - Both options are given **without a path**. PHP 8.5.14 then looks for `libpq >= 10.0` through pkg-config (`PHP_SETUP_PGSQL` in `build/php.m4`).
 - **V1 evidence** (confirmed observation): on AlmaLinux 9 x86_64, `libpq` and `libpq-devel` of major version 13 are available from AppStream. `libpq-devel` contains `/usr/bin/pg_config`, `/usr/include/libpq-fe.h`, `/usr/lib64/libpq.so` and `/usr/lib64/pkgconfig/libpq.pc`, so pkg-config can find libpq. The build dependency is `libpq-devel` and the runtime dependency `libpq`, both distribution RPMs. The RPM release is not recorded in the profile, so routine OS updates do not invalidate it. No external PostgreSQL repository and no private libpq build are needed on this evidence. Package availability and contents are verified; **compilation and runtime integration are not**.
 - If pkg-config does not find libpq, configure falls back to `pg_config` and searches `/usr/local/pgsql/bin`, `/usr/local/bin`, `/usr/local` and `/usr/local/pgsql`. A stray PostgreSQL there could be linked silently. The clean build environment keeps `/usr/local/bin` off `PATH`, but the fallback loop names those paths explicitly, so P05 must check `config.log` for the pkg-config result and the verify phase must check that `libpq.so` resolves to the RPM-owned file (D-9, AC-39).
-- Only the client library is needed. No PostgreSQL server is installed, no cluster is initialized, and no external repository (such as the PostgreSQL project's own) is enabled. If a server already carries another libpq (for example from a third-party repository), O-19 records it and the operator decides; the builder does not replace it.
+- Only the client library is needed. No PostgreSQL server is installed, no cluster is initialized, and no external repository (such as the PostgreSQL project's own) is enabled. **O-19 (confirmed):** `libpq` is already installed on the baseline in the same version as the AppStream `libpq-devel`; no PostgreSQL server and no PGDG packages are installed. On this baseline only `libpq-devel` needs installing; the installed runtime is used as it is. External repository configuration is unverified; if a server carries another libpq, the operator decides and the builder does not replace it.
 - Functional tests use a disposable PostgreSQL instance started by the integration harness, never production credentials ([el9-integration.md](../testing/el9-integration.md), AC-38).
 
-`PHP_MANDATORY_EXTENSIONS` in the PHP profile records the requirement, so an edit that drops or downgrades `pgsql`, `pdo_pgsql`, `mysqli` or `pdo_mysql` is rejected ([profiles.md §5.3](profiles.md#53-mandatory-extensions)).
+The `postgresql` and `mysql` capabilities of the requirements contract record the requirement, so an edit of the PHP or OS profile that drops or downgrades `pgsql`, `pdo_pgsql`, `mysqli`, `pdo_mysql`, their configure arguments, `libpq-devel` or `libpq` is rejected ([profiles.md §5.3](profiles.md#53-requirements-contract)).
+
+### 3.2 IMAP and c-client (D-1)
+
+Evidence from V1 (confirmed), recorded without the RPM release in the profile:
+
+- **Availability (O-04):** `uw-imap-devel` version 2007f is available for x86_64 only from the CWP repository.
+- **Contents:** `/usr/include/imap/c-client.h`, `mail.h`, `sslio.h` and `/usr/lib64/libc-client.so`. It requires `libc-client` of exactly the same version and release.
+- **Runtime requirements of libc-client:** `libssl.so.3`, `libcrypto.so.3` (`OPENSSL_3.0.0`), `libgssapi_krb5.so.2`, `libkrb5.so.3`, `libpam.so.0`. No OpenSSL 1.1 dependency.
+- **Baseline (O-01):** `libc-client` is already installed, in exactly the version that `uw-imap-devel` requires; `uw-imap-devel` is not installed.
+- **Provenance:** both RPMs were downloaded over HTTPS from the CWP repository (`gpgcheck=1`, local CWP signing key) without installation and passed `rpmkeys --checksig --verbose`: header RSA/SHA256, header SHA256 digest, payload SHA256 digest and RSA/SHA256 signature OK, signing key ID `FD087BA9`. The configured key's fingerprint is `A80DF100803C494C5D4658C733107114FD087BA9`, whose short ID matches.
+
+Decision (operator): these RPMs are the **preferred EL9 implementation** instead of a private c-client build. The imap extension stays the pinned `SirLouen/pecl-mail-imap` fork 1.1.2 (Q-02), built against `uw-imap-devel` with SSL and Kerberos, and runs with the matching `libc-client`. GPG checks are never disabled.
+
+Still open, so D-1 stays pending and the plan keeps `package:uw-imap-devel` as a blocker without naming a repository:
+
+1. independent confirmation of the full signing-key fingerprint (from a source other than the repository itself);
+2. PHP 8.5 compilation of the extension (P08);
+3. CLI and FPM loading and runtime library resolution (AC-11, AC-14);
+4. functional IMAP integration (AC-11).
+
+A private c-client build is considered only if integration fails or the provenance cannot be approved.
+
+### 3.3 Redis and Valkey
+
+PHP Redis support is required (operator decision). The PHP side is the phpredis extension: `redis`, `redis.so`, class `Redis`. It works with a Redis server on EL9 and a Valkey server on future EL10 profiles; the server is not a dependency of the builder. The disposable backend that the integration harness starts is profile data (`OS_TEST_BACKENDS`: `redis`/`redis-server` on EL9), so an EL10 profile names `valkey`/`valkey-server` without code changes, and the harness never assumes the executable is `redis-server`. The builder never installs, replaces, enables, restarts or reconfigures a Redis or Valkey service, and tests never touch production data. EL9 with PHP 8.5 remains the only supported combination.
+
+### 3.4 Package state on a host (O-01, for P04)
+
+The OS profile always declares the complete dependency set, whatever a particular baseline has installed. The `check` command (P04) resolves the state of each selected package on the host, without assuming that the CWP PHP selector ever ran:
+
+| State | Meaning | Action |
+| --- | --- | --- |
+| installed and compatible | the installed version satisfies the requirement | nothing; never reinstalled |
+| installed but incompatible | installed, but the version or provider does not satisfy the requirement (for example `libc-client` not matching `uw-imap-devel`) | stop with a diagnostic; no replacement |
+| missing but available | available from an enabled distribution or approved repository | listed for installation |
+| missing and unavailable | no enabled repository provides it | stop with the repository that should provide it |
+| conflicting versions | installed packages require different versions of one dependency | stop with both requirements |
+
+Resolution is idempotent: a second run with the same state plans no installation. Observed versions are never hard-coded; compatibility is judged from the package's own dependency metadata.
 
 ## 4. Runtime dependency strategy
 
@@ -93,9 +138,10 @@ Principles for the builder:
 | Temporary workspace | `/var/lib/cwp-php-builder/work/<run-id>/{src,build,tmp}` | builder | deleted after success (kept on failure) |
 | Staging | `/var/lib/cwp-php-builder/work/<run-id>/stage` | builder | until the candidate is prepared |
 | Activation candidate | `/opt/alt/php-fpm85/usr.new-<build-id>` (same filesystem as the live tree) | builder | until activated or discarded |
+| Failed candidates | `/opt/alt/php-fpm85/usr.failed-<operation-id>` | builder | kept for diagnosis |
 | Persistent runtime dependencies | RPM database (§4); a private prefix only by decision | RPM / builder | with the PHP installation that needs them |
 | PHP runtime | `/opt/alt/php-fpm85/usr` (CWP contract) | builder, with CWP-owned user pools | until replaced |
-| Rollback | `/opt/alt/php-fpm85/usr.prev-<build-id>`, `backups/` | builder | retention N=1 (Q-05) |
+| Rollback | `/opt/alt/php-fpm85/usr.prev-<operation-id>`, `backups/` | builder | retention N=1 (Q-05) |
 | Manifests and journal | `/var/lib/cwp-php-builder/manifests/`, `journal/` | builder | kept |
 
 ## 7. Workspace location (Q-09)
@@ -116,21 +162,63 @@ The workspace candidate `/usr/local/src/cwp-php-builder/` was evaluated against 
 | CWP upgrades | CWP does not manage `/var/lib/cwp-php-builder` **[A]** | CWP scripts use the parent directory; an update could clean or reuse it **[U]** |
 | Integrity monitoring | Separate from the PHP runtime and from the `/usr/local` tree linked to the incident (F-01) | Inside `/usr/local`, where monitoring and the incident review look for unexpected binaries and libraries; build objects there add noise |
 
-Recommendation: keep `/var/lib/cwp-php-builder/work/<run-id>` (default, as printed by the plan). Q-09 stays open until O-18 confirms capacity and mount options on the test server.
+Recommendation: keep `/var/lib/cwp-php-builder/work/<run-id>` as the default, and support an explicitly configured alternative workspace that `check` validates like the default (§11). Q-09 records that choice.
+
+O-18 (confirmed, test server only): an XFS root filesystem of about 44 GB with about 40 GB free, shared by `/tmp`, `/var/tmp`, `/var/lib`, `/opt` and `/usr/local/src`; no `noexec`; user and group quotas enabled. This is one provider's layout and is not assumed elsewhere.
 
 ## 8. Repositories
 
 - `baseos` and `appstream`: distribution, expected enabled.
 - `crb` and `epel`: approved by the operator; the builder verifies that they are enabled and prints the exact commands if not, but never enables them (Q-03 default).
-- No other repository is used. A source for `uw-imap-devel` (D-1) needs an explicit operator decision before it may appear in a profile.
+- No other repository is used. The CWP repository provides `uw-imap-devel` and `libc-client` (D-1, §3.2); it may appear in a profile only after the operator approves it, which needs the independent fingerprint confirmation. Packages are always installed with signature checks.
 
 ## 9. Outstanding observations
 
-Requested one at a time, in this order, on the disposable EL9 test server (read-only commands in [cwp-compatibility.md §6](cwp-compatibility.md#6-missing-observations)):
+Answered in V1 and recorded as confirmed evidence: O-01, O-03, O-04, O-18, O-19. Still requested one at a time on the disposable EL9 test server (read-only commands in [cwp-compatibility.md §6](cwp-compatibility.md#6-missing-observations)):
 
-1. **O-03**: linker search path and known `libpcre2-8`, `libssl`, `libcrypto` (D-5).
-2. **O-04**: repository of every selected package, and any source of `uw-imap-devel` (D-1).
-3. **O-01**: `rpm -q` of every selected package (V1 covered the toolchain only).
-4. **O-19**: any other PostgreSQL client or repository on the target servers (V1 already confirmed `libpq`/`libpq-devel` 13 in AppStream).
-5. **O-18**: `noexec` mounts and free space (Q-09).
-6. **O-07**, **O-06**, **O-12**, **O-10**, then **O-05** on a production server.
+1. **O-07**: CWP panel PHP binary, service and linkage; the baseline for the before/after comparison of §10.
+2. **O-06**: `cwpsvc` user and group.
+3. **O-12**: CWP Monit template and whether Monit is installed.
+4. **O-10**: compiled-in MySQL socket.
+5. **O-15**: SELinux mode (relevant for §11 and the swap).
+6. **O-05** on a production server.
+
+Also outstanding outside the observation list: the independent fingerprint confirmation for D-1 (§3.2).
+
+## 10. Global linker exposure (O-03)
+
+O-03 (confirmed) on a fresh EL9 CWP test server:
+
+- `/etc/ld.so.conf.d/cwp-php-libs.conf` adds the `/usr/local` library directories (`lib` and `lib64`); `/etc/ld.so.conf.d/cwpsecure-tools.conf` adds `/usr/lib`.
+- The dynamic linker cache lists `libpcre2-8.so.0` both from the `/usr/local` library directory and from `/lib64`, and the development link `libpcre2-8.so` only from `/usr/local`. `libssl.so.3` and `libcrypto.so.3` come from `/lib64`.
+
+This confirms that a CWP-provided PCRE2 is globally exposed on the baseline (D-5 answered: yes, on a fresh install, not only on production). It does not show which copy a given binary actually loads.
+
+Consequences:
+
+- The builder **preserves** the global linker configuration and **never overwrites or removes** CWP-provided libraries; it adds no linker path and runs no `ldconfig`.
+- PHP keeps its bundled PCRE2 with JIT. With no direct `NEEDED libpcre2-8`, ext/pcre cannot pick up the CWP copy, but a transitive dependency (for example `libselinux`) still can (dependency map §7.1).
+- Runtime verification moves to the implementation milestones (D-10): the stage tests (P06) and the live verification (P11A) record the actual resolution, direct and transitive, of the CLI, FPM and every extension (`ldd`, `LD_DEBUG=libs`), and report every library loaded from `/usr/local`.
+- The CWP panel PHP's linkage is captured before and after a deployment and must be identical (AC-20).
+- Unintended new global exposure is detected by comparing `/etc/ld.so.conf*`, the linker cache and the `/usr/local` library directories before and after a run (AC-14).
+
+## 11. Filesystems and storage (O-18, for P04)
+
+Layouts differ between providers (for example Contabo, Tarhely.eu, self-hosted KVM). The builder hard-codes no filesystem type, device name, partition structure or mount option, and the plan stays independent of the host it runs on.
+
+`check` (P04) inspects at run time, for every location it will write (cache, workspace, staging, candidate, previous tree, state):
+
+- the resolved mount point and mount identity (device number), to know which locations share a filesystem;
+- filesystem type, free space and free inodes;
+- read-only and `noexec` mounts, and the effective ability to write and execute (a test file in the location);
+- applicable user and group quotas for root;
+- the SELinux mode and the relevant contexts.
+
+It computes the **peak storage need per filesystem**, counting a shared filesystem once and not counting space already occupied: downloaded archives, extracted sources, compiler intermediates, staging, the activation candidate, the previous installation kept for rollback (already present, so not counted again), retention of failed candidates, temporary files and a safety margin.
+
+Rules:
+
+- Default workspace: `/var/lib/cwp-php-builder/work/`. An explicitly configured alternative is allowed and is validated in the same way.
+- The workspace may be on a different filesystem from the activation target.
+- The candidate, the previous installation and failed candidates are always created on the filesystem of the live prefix, and activation uses `rename(2)` only. If source and target are on different filesystems, activation stops; it never degrades into a copy.
+- The builder never remounts filesystems, changes quotas, disables SELinux or weakens other security settings. If no suitable workspace exists, `check` fails with a diagnostic that names the location, the missing capability and the configuration option to choose another workspace.

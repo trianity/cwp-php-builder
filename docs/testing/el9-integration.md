@@ -8,6 +8,7 @@ This document covers test levels L5–L7, L9 and the live part of L8 from [accep
 - Snapshot `03-cwppro-clean-firewall` is the official baseline and is **never modified in place**: every scenario starts with a restore, and destructive scenarios (AC-37) run only on a disposable restore that is discarded afterwards.
 - Test tooling that is not part of the builder (`fcgi` for `cgi-fcgi`, `redis`, `memcached`, `aspell-en`, a test MariaDB user, a disposable PostgreSQL instance, disposable application workers, a test CWP account) is installed by the **harness after** the baseline capture and is listed in the evidence, so it is never mistaken for a builder side effect.
 - PostgreSQL tests (AC-38) use a disposable instance started by the harness: the distribution `postgresql-server` package installed after the baseline capture, a cluster in a throw-away directory listening on a Unix socket only, a throw-away role and database. It is stopped and removed after the run. No production database or credentials are used. The builder itself never installs a server or initializes a cluster (AC-39).
+- Redis tests (AC-12) start a disposable backend selected from the OS profile (`OS_TEST_BACKENDS`: `redis-server` on EL9; `valkey-server` on future EL10 profiles). The harness never assumes the executable name, uses a throw-away directory, a Unix socket and a loopback TCP port, and a throw-away password; a production Redis or Valkey is never contacted, installed, replaced, enabled, restarted or reconfigured.
 - Application coordination tests (AC-44, AC-45) use disposable workers created by the harness: a supervisor program, a systemd service and timer, a cron entry through the configured wrapper, and a minimal Laravel-style queue worker. They run under a test account and are removed afterwards.
 - One diagnostic step at a time. The harness is a set of small scripts, each with one purpose, not one large diagnostic script.
 
@@ -37,14 +38,14 @@ flowchart TD
 
 | Scenario | Start | Steps | Criteria |
 | --- | --- | --- | --- |
-| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions (O-01, O-03, O-04, O-06, O-07, O-12, O-18) | input to P03 |
+| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions. Answered in V1: O-01, O-03, O-04, O-18, O-19. Outstanding: O-06, O-07, O-12, O-10, O-15 | input to P03 |
 | T1 Clean install | fresh 03 | baseline → `./build.sh check 8.5.14` → `./build.sh install 8.5.14` → after-capture → functional tests → CWP UI checklist | AC-01…AC-25, AC-27…AC-29, AC-35, AC-36 |
 | T2 Repeat | after T1 | `./build.sh install 8.5.14` again → after-capture | AC-30 |
 | T3 Takeover | fresh 03 + CWP selector build of php-fpm85 via the CWP UI (the old "step 1") | create a test account on 8.5, record pools, then run the builder | AC-26, AC-14 (shows what the legacy build changed vs. what the builder changes) |
 | T4 Failure injection | fresh 03, or after T1 for post-activation faults | one run per fault (§5) | AC-31, AC-34 |
 | T5 Reboot | after T2 | `reboot` → smoke | AC-32 |
 | T6 Upgrade and rollback | after T5 | install a second pinned patch version (or the same version with `--force`), then `rollback 8.5` | AC-26 (builder→builder), AC-33 |
-| T7 Incident regression | disposable restore of 03 | plant non-JIT PCRE2 in `/usr/local/lib` + linker entry, run smoke and AC-08 | AC-37 |
+| T7 Incident regression | disposable restore of 03 | the CWP linker path is already in place (O-03): back up the CWP copy, plant a non-JIT PCRE2 in its place, run smoke and AC-08 | AC-37 |
 | T8 Optional | 02-clean-cwp | install without CSF configured | integration branches of AC-29/AC-36 |
 | T9 Optional | 01-clean-el9 | `check` must refuse with "CWP not detected" | preflight behaviour |
 | T10 Build now, activate later | after T1 | `build` (record the build id, confirm the live tree is unchanged), change a user pool in the CWP UI, start the disposable workers, then `activate <build-id>` with the sampler running | AC-40…AC-45, AC-47, AC-49, AC-50 |
@@ -92,11 +93,31 @@ Injection uses switches that exist only for tests (`CPB_TEST_FAIL_AT=<phase>`) p
 | Missing socket after start | Test template without one user pool's socket | 4 | Rolled back; failed candidate kept |
 | FPM start failure | `CPB_TEST_FAIL_AT=start` | 4 | Rolled back; failed candidate kept |
 
+### 5.1 Filesystem and storage scenarios (AC-52, P04)
+
+Layouts differ between providers; O-18 describes the test server only. Each scenario is first an L3 fixture (fake `findmnt`, `df`, `stat`, quota and SELinux tools), then, where cheap, a disposable VPS or VM:
+
+| Scenario | Setup | Expected |
+| --- | --- | --- |
+| Single-root XFS | the O-18 layout | passes; one filesystem, need counted once |
+| ext4 | ext4 root | passes; no assumption about the type |
+| Separate `/var` and `/opt` | two filesystems | needs computed per filesystem; candidate on the `/opt` filesystem |
+| `noexec /tmp` | `/tmp` mounted `noexec` | passes; the workspace does not use `/tmp` |
+| `noexec` workspace | workspace filesystem `noexec` | fails with a diagnostic naming the option to choose another workspace |
+| Read-only mount | `/opt` or the workspace read-only | fails before any change |
+| Insufficient storage | free space below the computed need | fails with the need and the shortfall per filesystem |
+| Inode exhaustion | free inodes below the need | fails with the inode shortfall |
+| Quota restrictions | root quota below the need | fails naming the quota |
+| Separate activation mount | `/opt/alt/php-fpm85` on its own filesystem | candidate and previous trees created on that filesystem; activation by rename only |
+| Configured alternative workspace | workspace on another filesystem | accepted after the same checks |
+
+None of the scenarios remounts filesystems, changes quotas or SELinux.
+
 ## 6. Order of first VPS sessions
 
 | Session | Restore | Purpose | Prerequisite prompt |
 | --- | --- | --- | --- |
-| V1 | 03 | T0 baseline answers (O-03 first, then O-01, O-04, O-07, O-06, O-12, O-18) | none (can start now) |
+| V1 | 03 | T0 baseline answers (done: O-01, O-03, O-04, O-18, O-19; next: O-07, O-06, O-12, O-10, O-15) | none |
 | V2 | 03 | `plan` and `check` only (read-only phases) | P04 |
 | V3 | 03 | `build` only: staging + stage tests, no activation | P08 |
 | V4 | 03 | T1 full install | P11A |

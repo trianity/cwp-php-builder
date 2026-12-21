@@ -60,8 +60,8 @@ Legend: **Req** = required for milestone 1; **Cond** = required if the stated co
 | --- | --- | --- | --- | --- |
 | AC-07 | System OpenSSL 3 at compile time and runtime | `OPENSSL_VERSION_TEXT` starts with `OpenSSL 3.` and equals the major/minor of `rpm -q openssl-libs`; `ldd` of `php`, `php-fpm` and every extension resolves `libssl`/`libcrypto` to `/lib64` files owned by `openssl-libs`; no resolved path contains `opensslso`, `ssls` or `/usr/local`; a TLS handshake with a local `openssl s_server` succeeds | `php -r`; `ldd` + `rpm -qf`; scripted TLS test | L8 Stage+Live |
 | AC-08 | Bundled PCRE2 with working JIT | `php -i` shows `PCRE JIT Support => enabled`; `PCRE_VERSION` equals the version bundled in 8.5.14; `readelf -d` of `php` and `php-fpm` has **no** `NEEDED libpcre2-8`; a JIT-dependent workload (`preg_match` over 1 MB with `pcre.jit=1`) returns a match and `preg_last_error() === PREG_NO_ERROR` | `php -i`; `readelf`; test script | L8, L10 |
-| AC-09 | No builder-installed global PCRE2 | The set of `libpcre2*` files under `/usr/local`, `/usr/lib64`, `/lib64` is identical before and after the run; every one under `/usr/lib64` is RPM-owned | Before/after `find` + `rpm -qf` | L10 |
-| AC-14 | No unintended global library changes | Before/after identical: `/etc/ld.so.conf`, `/etc/ld.so.conf.d/*`, `ldconfig -p` output, file list and hashes under `/usr/local/lib`, `/usr/local/lib64`, `/usr/local/include`, `/usr/local/bin`; every `DT_NEEDED` of every builder artefact resolves to an RPM-owned file; `LD_DEBUG=libs php -v` loads nothing from `/usr/local` | Snapshot diff; `ldd`/`rpm -qf` loop; `LD_DEBUG` | L10, L5 |
+| AC-09 | No builder-installed global PCRE2 | The set of `libpcre2*` files under `/usr/local`, `/usr/lib64`, `/lib64` is identical before and after the run, including the CWP-provided copy under the `/usr/local` library directory that O-03 found on the baseline (never overwritten or removed); every one under `/usr/lib64` is RPM-owned | Before/after `find` + `rpm -qf` + hashes | L10 |
+| AC-14 | No unintended global library changes; actual resolution verified | Baseline (O-03): CWP's `cwp-php-libs.conf` and `cwpsecure-tools.conf` already put the `/usr/local` library directories and `/usr/lib` on the linker path, and the cache lists a CWP `libpcre2-8`. Pass: `/etc/ld.so.conf`, `/etc/ld.so.conf.d/*`, the `ldconfig -p` output and the file lists and hashes under the `/usr/local` library, include and bin directories are identical before and after (preserved, nothing added or removed); for the CLI, FPM and every extension, the actual resolution of every direct and transitive dependency (`ldd`, `LD_DEBUG=libs` for a CLI and an FPM start) is recorded, resolves to RPM-owned files, and loads nothing from `/usr/local`, or each exception is reported with the library that pulls it in | Snapshot diff; `ldd`/`rpm -qf` loop; `LD_DEBUG` | L10, L5 |
 | AC-15 | Write scope respected | `rpm -Va` output identical before and after (no RPM-owned file modified); filesystem diff outside `/proc /sys /run /tmp /var/tmp /var/log /var/cache /var/lib/dnf /var/lib/rpm` shows changes only in the allowed list of the architecture §6 plus newly installed RPM files | Snapshot diff tool in the harness | L5 |
 
 ### 2.3 Extensions (functional, not just loaded)
@@ -70,7 +70,7 @@ Legend: **Req** = required for milestone 1; **Cond** = required if the stated co
 | --- | --- | --- | --- | --- |
 | AC-10 | GD with AVIF, JPEG, PNG, WebP | `gd_info()` reports AVIF, JPEG, PNG, WebP support; for each format: create 16×16 truecolor image, write, read back, size and a sampled pixel match within codec tolerance | `tests/integration/php/gd.php` | L8 |
 | AC-11 | IMAP | `phpversion('imap') === '1.1.2'` (or the pinned version); `imap_rfc822_parse_adrlist`, `imap_utf7_encode/decode`, `imap_mime_header_decode` return expected values; **Cond** (Dovecot reachable on the VPS): `imap_open` to `{127.0.0.1:993/imap/ssl/novalidate-cert}` with a disposable test account lists `INBOX` | test script | L8 |
-| AC-12 | Redis extension | Pinned version loaded; against a temporary `redis-server` started by the harness on a Unix socket: `set/get/expire/incr`, pipeline and a Laravel-style `serialize` round-trip succeed | test script | L8 |
+| AC-12 | Redis extension (phpredis) | In CLI and in an FPM request: `extension_loaded('redis')` and `class_exists('Redis')`; pinned version loaded. Against a disposable backend started by the harness from `OS_TEST_BACKENDS` (Redis on EL9, Valkey on EL10; the executable name comes from the profile): connection, `PING`, `SET`/`GET`, expiry, increment, pipeline, `MULTI`/`EXEC` transaction, Lua script execution, authentication with a throw-away password, each over a Unix socket and over TCP on loopback. Never against a production Redis or Valkey, and no production service is installed, replaced, enabled, restarted or reconfigured | `tests/integration/php/redis.php` | L8 |
 | AC-13 | Imagick | Pinned version loaded; `Imagick::queryFormats()` includes PNG, JPEG and WEBP; resize + format conversion PNG→JPEG→WEBP succeeds; `Imagick::getVersion()` matches the installed ImageMagick RPM major | test script | L8 |
 | AC-16 | Memcache | **Req unless Q-01 grants an exception**: pinned PECL memcache loaded; `set/get/delete` against a temporary `memcached` started by the harness | test script | L8 |
 | AC-17 | APCu | CLI with `apc.enable_cli=1`: `apcu_store/fetch/inc` work; FPM: a value stored in request 1 is fetched in request 2 of the same pool | test script + two FastCGI requests | L8 |
@@ -103,7 +103,7 @@ Legend: **Req** = required for milestone 1; **Cond** = required if the stated co
 | AC-33 | Rollback | `rollback 8.5` restores the previous tree, verify passes, version equals previous | command + verify | L6 |
 | AC-34 | Exclusive execution | A second concurrent run exits 6 immediately without side effects | L3 with `flock` on a temp dir; L7 on the VPS | L3, L7 |
 | AC-35 | Diagnostics | Each run produces `logs/<run-id>.log` with phase banners, the resolved plan, the configure line, all external command output and a final status line; no credentials appear | Log inspection; L3 test on log format | L3, L5 |
-| AC-37 | Incident regression | With a deliberately planted non-JIT `libpcre2-8.so.0` in `/usr/local/lib` and `/usr/local/lib` added to the linker path **on a disposable VPS clone only**: the new PHP CLI and FPM still start and AC-08 passes; the test reports whether any transitive library (e.g. `libselinux`) loads the planted copy | L10 scenario on a throw-away clone, never on 03 itself | L10 |
+| AC-37 | Incident regression | **On a disposable VPS clone only**: the baseline already puts the `/usr/local` library directory on the linker path (O-03); plant a deliberately non-JIT `libpcre2-8.so.0` there, after backing up the CWP-provided copy, and refresh the cache on the clone. The new PHP CLI and FPM still start and AC-08 passes; the test reports whether any transitive library (e.g. `libselinux`) loads the planted copy. The clone is discarded afterwards | L10 scenario on a throw-away clone, never on 03 itself | L10 |
 
 ### 2.6 PostgreSQL (operator requirement, Prompt 03A)
 
@@ -132,15 +132,9 @@ Design in [standalone-builder.md §11–14](../architecture/standalone-builder.m
 | AC-49 | Permissions and SELinux contexts | After a swap, owners, modes and (if SELinux is enabled, O-15) contexts of the prefix, sockets directory and user pools equal the recorded values | snapshot diff | L5, L6 |
 | AC-50 | Operation report | Each activation writes a report with the build id, every lifecycle step and its duration, suspended and restored integrations, verification results and the final outcome; no credentials appear | L3 format test; L6 inspection | L3, L6 |
 
-## 3. Evidence
+### 2.8 Preflight: packages and filesystems (P04)
 
-Every VPS run stores, under `tests/results/<date>-<run-id>/` on the operator's machine (not committed if it contains host data):
-
-- builder log, exit code, builder commit, manifest;
-- baseline and post-run snapshots (package list, `rpm -Va`, linker state, file hashes of the watched paths);
-- functional test output (`OK <name>` lines);
-- sampler output for AC-20/AC-26/AC-41;
-- the operation report and journal for AC-44…AC-50;
-- the completed manual checklist for AC-21/AC-22/AC-36.
-
-A criterion is "passed" only with stored evidence from a run on a freshly restored snapshot.
+| ID | Criterion | Pass condition | Verification | Level |
+| --- | --- | --- | --- | --- |
+| AC-51 | Package state classification | For every selected package, `check` reports one of: installed and compatible, installed but incompatible, missing but available, missing and unavailable, conflicting versions; compatibility is judged from package metadata, not from hard-coded versions; compatible packages are never reinstalled; a second run with the same state plans nothing; no prior CWP PHP selector run is assumed | L3 with fake `rpm` and `dnf` fixtures for each state; V2 on the test server | L3, L5 |
+| AC-52 | Filesystem and storage preflight | For each location the run writes, `check` reports the mount identity, filesystem type, free space and inodes, read-only and `noexec` state, effective write and execute capability, applicable quotas and SELinux mode, and the peak storage need per filesystem with shared mounts counted once and existing occupied space not double-counted. It fails with an actionable diagnostic when no suitable workspace exists, accepts an explicitly configured alternative workspace, and refuses an activation target on a different filesystem from its candidate. It never remounts, changes quotas or SELinux | L3 with fake `findmnt`, `df`, `stat`, quota and SELinux tools for each scenario of el9-integration §5.1 | L3, L5 |

@@ -37,7 +37,7 @@ Scope: AlmaLinux 9 x86_64, PHP 8.5.14, PHP-FPM, NTS. Evidence tags (**[R] [H] [X
 | libargon2 | A | password-argon2 | both | builder list | `libargon2-devel` | `builders/build-php-fpm85-el9.sh:27` |
 | libpq (PostgreSQL client) | A | pgsql, pdo_pgsql (required since P03A) | both | not used today | `libpq-devel` (AppStream, observed in V1: major version 13, ships `libpq.pc` and `pg_config`); runtime `libpq`; no server | `ext/pgsql/config.m4`, `build/php.m4` `PHP_SETUP_PGSQL` (libpq ≥ 10) of 8.5.14 |
 | systemd-devel | A | `--with-fpm-systemd` (proposed) | build | not used today | `systemd-devel` | [A] §3 |
-| UW c-client (`uw-imap-devel`) | A (B contingency) | imap extension | both | `2007f-30.el9.remi` installed from CWP HTTP repo | Trusted repo pinned by GPG key, otherwise private static build | F-05, O-04 |
+| UW c-client (`uw-imap-devel`) | A (B contingency) | imap extension | both | `2007f-30.el9.remi` installed from CWP HTTP repo | CWP repository RPMs over HTTPS with signature checks (preferred, D-1); private build only if integration fails or provenance cannot be approved | F-05, O-04, D-1 |
 | krb5 | A | imap `--with-kerberos` | both | builder list | `krb5-devel` | `imap-setup.sh:43` |
 | ImageMagick | A | imagick | both | `imagick.sh:18` | `ImageMagick-devel` (EPEL) | [R] |
 | aspell | A | pspell | both | `pspell.sh:23` | `aspell-devel` | [R] |
@@ -194,11 +194,12 @@ The builder must run `configure`, `make` and every extension build with a **cont
 
 | ID | Question | Resolution path |
 | --- | --- | --- |
-| D-1 | Which repository provides `uw-imap-devel` on a fresh CWP Pro EL9 server, and is it GPG-signed? | O-04 |
+| D-1 | Which repository provides `uw-imap-devel` on a fresh CWP Pro EL9 server, and is it GPG-signed? | **Partly answered (V1):** the CWP repository over HTTPS, signed (key ID `FD087BA9`, signatures verified); preferred candidate. Open: independent fingerprint confirmation, compilation, linkage, IMAP function ([dependency-strategy.md §3.2](dependency-strategy.md#32-imap-and-c-client-d-1)) |
 | D-2 | Does PECL memcache 8.2 build and pass functional tests on PHP 8.5.14? | Integration build, roadmap P08 (F-12) |
 | D-3 | Why the `SirLouen/pecl-mail-imap` fork instead of PECL `imap` 1.0.3? | Operator decision; record rationale (Q-02) |
 | D-4 | Does PHP's bundled PCRE2 export interposable symbols? | P05 static inspection of the built binary |
-| D-5 | Is `/usr/local/lib` in the linker search path on the 03 snapshot or only on production? | O-03 |
+| D-5 | Is `/usr/local/lib` in the linker search path on the 03 snapshot or only on production? | **Answered (O-03):** yes, on the fresh CWP install (`cwp-php-libs.conf`); per-binary resolution is D-10 |
+| D-10 | Which library does each PHP binary and extension actually load, directly and transitively, with the CWP linker path in place? | P06 stage tests, P11A live verify; AC-14 |
 | D-6 | Exact `configure --help` acceptance of every kept option for 8.5.14 | P05, offline |
 | D-7 | Is the CRB/EPEL `libavif` version the one pkg-config reports on production servers? | O-05 |
 | D-8 | Does `--with-fpm-systemd` produce the expected unit with `Type=notify`? | P05 |
