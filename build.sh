@@ -16,8 +16,18 @@ readonly CPB_HOME
 
 # shellcheck source=lib/util.sh
 source "${CPB_HOME}/lib/util.sh"
+# shellcheck source=lib/profile.sh
+source "${CPB_HOME}/lib/profile.sh"
 # shellcheck source=lib/version.sh
 source "${CPB_HOME}/lib/version.sh"
+# shellcheck source=lib/matrix.sh
+source "${CPB_HOME}/lib/matrix.sh"
+# shellcheck source=lib/configure.sh
+source "${CPB_HOME}/lib/configure.sh"
+# shellcheck source=lib/resolve.sh
+source "${CPB_HOME}/lib/resolve.sh"
+# shellcheck source=lib/plan.sh
+source "${CPB_HOME}/lib/plan.sh"
 
 usage() {
     cat <<'USAGE'
@@ -131,11 +141,22 @@ main() {
 }
 
 # cmd_plan <version> <os or empty> <profile dir or empty>
+# Resolve and print the plan. Reads the profile tree only; writes nothing,
+# runs no external program except realpath, sort and stat.
 cmd_plan() {
-    local version="$1"
+    local version="$1" os="$2" profile_dir="$3" root label source
     cpb_version_minor "${version}" >/dev/null ||
         usage_error "malformed version '${version}' (expected an exact version such as 8.5.14)"
-    cpb_die "${CPB_EXIT_RESOLVE}" 'plan: not implemented'
+    if [[ -n "${profile_dir}" ]]; then
+        root="$(realpath -e -- "${profile_dir}" 2>/dev/null)" ||
+            cpb_die "${CPB_EXIT_PROFILE}" "<profile-dir>: profile directory not found"
+        label='<profile-dir>' source='test override (--profile-dir)'
+    else
+        root="${CPB_HOME}/profiles" label=profiles source=repository
+    fi
+    cpb_check_data_dir "${root}" "${label}"
+    cpb_resolve "${root}" "${label}" "${version}" "${os}"
+    cpb_plan_render "${source}"
 }
 
 main "$@"

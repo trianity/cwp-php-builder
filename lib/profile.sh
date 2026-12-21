@@ -53,6 +53,18 @@ cpb_check_data_file() {
         _cpb_profile_fail "${label}: must be owned by root or the current user"
 }
 
+# cpb_check_data_dir <path> <label>: the profile tree must be a directory,
+# owned by root or the current user, and not writable by other users.
+cpb_check_data_dir() {
+    local path="$1" label="$2" meta uid mode
+    [[ -d "${path}" ]] || _cpb_profile_fail "${label}: profile directory not found"
+    meta="$(stat -c '%u %a' -- "${path}")"
+    uid="${meta% *}" mode="${meta#* }"
+    (((8#${mode} & 8#002) == 0)) || _cpb_profile_fail "${label}: must not be writable by other users"
+    [[ "${uid}" == 0 || "${uid}" == "${EUID}" ]] ||
+        _cpb_profile_fail "${label}: must be owned by root or the current user"
+}
+
 # _cpb_words <text>: split <text> into literal words.
 # Sets _CPB_WORDS (unquoted words) and _CPB_CLOSED (1 if ")" ended the text).
 # Returns 1 if the text is not a sequence of literal words.

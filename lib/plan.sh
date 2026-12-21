@@ -1,0 +1,335 @@
+# Plan rendering: the resolved model as a human-readable, deterministic plan.
+# shellcheck shell=bash
+#
+# Output rules: ASCII only, fixed column widths, no timestamps, no run ids,
+# no host-specific paths (profile locations are shown by label), every list
+# in profile order or sorted with LC_ALL=C. Builder-wide planning data that
+# is not OS- or PHP-specific (state locations, phases, build environment)
+# is defined here.
+
+readonly CPB_STATE_DIR=/var/lib/cwp-php-builder
+
+# phase|description|roadmap prompt (architecture section 5)
+readonly -a CPB_BUILD_PHASES=(
+    'resolve|profiles, version and dependencies (this command)|P03'
+    'preflight|OS, architecture, root, lock, repositories, disk|P04'
+    'packages|install the selected packages (additive only)|P05'
+    'fetch|download into the cache and verify sha256|P05'
+    'configure|clean environment, arguments listed above|P05'
+    'compile|make with the job count computed at build time|P05'
+    'stage_install|make install into the staging root|P06'
+    'extensions|phpize builds against the staged PHP|P07-P08'
+    'stage_verify|stage tests, see verification phases|P06-P08'
+    'render|php.ini, php.d, pools, unit, Monit template|P10'
+    'candidate_test|configuration test of the candidate tree|P10'
+    'activate|directory swap and one service restart|P11'
+    'live_verify|live checks, automatic rollback on failure|P11'
+    'integrate|csf.pignore entries, Monit only if installed|P11'
+    'cleanup|remove the workspace, keep one previous tree|P11'
+)
+
+# phase|what it checks
+readonly -a CPB_VERIFY_PHASES=(
+    'stage_verify|version, NTS, CLI start, PCRE JIT, no NEEDED libpcre2, OpenSSL 3, ldd ownership, each extension (P06-P08)'
+    'candidate_test|php-fpm -t and php -m with the candidate configuration (P10)'
+    'live_verify|service active, sockets answer, CLI, CWP panel PHP unchanged (P11)'
+    'verify|post-install suite against the live installation (P11)'
+)
+
+# _cpb_kv <label> <value>: one aligned "label: value" line.
+_cpb_kv() {
+    printf '  %-21s%s\n' "$1:" "$2"
+}
+
+# _cpb_item <id> <text>: one aligned open item line.
+_cpb_item() {
+    printf '  %-23s %s\n' "$1" "$2"
+}
+
+_cpb_plan_status() {
+    local blockers="${#CPB_BLOCKERS[@]}" noun=items
+    ((blockers == 1)) && noun=item
+    printf 'Status\n'
+    _cpb_kv plan valid
+    if [[ "${CPB_COMPLETE}" == yes ]]; then
+        _cpb_kv complete yes
+    else
+        _cpb_kv complete "no, ${blockers} blocking ${noun} (see \"Blocking items\")"
+    fi
+    _cpb_kv 'host prerequisites' 'not verified by plan (the check command verifies them, roadmap P04)'
+    if [[ "${CPB_COMPLETE}" == yes ]]; then
+        _cpb_kv execution-ready 'not determined by plan (requires the check command, roadmap P04)'
+    else
+        _cpb_kv execution-ready no
+    fi
+    printf '\n'
+}
+
+_cpb_plan_target() {
+    local source="$1"
+    printf 'Target\n'
+    _cpb_kv os "${CPB_TARGET_OS} ($(cpb_get OS_NAME))"
+    _cpb_kv architecture "$(cpb_get OS_ARCH)"
+    _cpb_kv 'php version' "${CPB_TARGET_VERSION}"
+    _cpb_kv 'thread safety' "$(cpb_get PHP_THREAD_SAFETY)"
+    printf '\nProfiles\n'
+    _cpb_kv 'profile source' "${source}"
+    _cpb_kv 'support matrix' "${CPB_LABEL_MATRIX} (entry: ${CPB_TARGET_OS} ${CPB_TARGET_MINOR})"
+    _cpb_kv 'os profile' "${CPB_LABEL_OS}"
+    _cpb_kv 'php profile' "${CPB_LABEL_PHP}"
+    _cpb_kv 'version manifest' "${CPB_LABEL_VERSIONS}"
+    printf '\nSource archive\n'
+    _cpb_kv url "${CPB_SOURCE_URL}"
+    _cpb_kv sha256 "${CPB_SOURCE_SHA256}"
+    _cpb_kv 'verified by plan' 'no (the fetch phase verifies the digest before extraction, roadmap P05)'
+    printf '\n'
+}
+
+_cpb_plan_installation() {
+    local prefix
+    prefix="$(cpb_get PHP_PREFIX)"
+    printf 'Installation (CWP contract)\n'
+    _cpb_kv prefix "${prefix}"
+    _cpb_kv 'cli binary' "${prefix}/bin/php"
+    _cpb_kv 'fpm binary' "${prefix}/sbin/php-fpm"
+    _cpb_kv 'php.ini directory' "$(cpb_get PHP_INI_DIR)"
+    _cpb_kv 'ini scan directory' "$(cpb_get PHP_INI_SCAN_DIR)"
+    _cpb_kv 'fpm configuration' "$(cpb_get PHP_FPM_CONF)"
+    _cpb_kv 'pool directory' "$(cpb_get PHP_FPM_POOL_DIR)"
+    _cpb_kv 'user pools' "$(cpb_get PHP_FPM_USERS_DIR) (CWP-owned, never written)"
+    _cpb_kv 'socket directory' "$(cpb_get PHP_SOCKET_DIR)"
+    _cpb_kv service "$(cpb_get PHP_SERVICE)"
+    _cpb_kv 'unit file' "$(cpb_get PHP_UNIT_FILE)"
+    printf '\n'
+}
+
+_cpb_plan_repositories() {
+    local record id policy text
+    printf 'Repositories\n'
+    for record in "${CPB_REPOSITORIES[@]}"; do
+        IFS='|' read -r id policy text <<<"${record}"
+        printf '  %-14s %-13s %s\n' "${id}" "${policy}" "${text}"
+    done
+    printf '  approved repositories are verified, never enabled, by the builder (Q-03)\n\n'
+}
+
+_cpb_plan_packages() {
+    local record class name repo rbasis nbasis last='' v1
+    local -a observed=()
+    local -A state=()
+    for record in "${CPB_OBSERVED[@]}"; do
+        state[${record%%|*}]="${record#*|}"
+    done
+    printf 'Build packages\n'
+    for record in "${CPB_SEL_PACKAGES[@]}"; do
+        IFS='|' read -r class name repo rbasis nbasis _ <<<"${record}"
+        if [[ "${class}" != "${last}" ]]; then
+            printf '  %s\n' "${class}"
+            last="${class}"
+        fi
+        case "${state[${name}]:-}" in
+        present) v1=installed ;;
+        absent) v1=absent ;;
+        *) v1='not observed' ;;
+        esac
+        printf '    %-27s %-10s need: %-9s V1: %s\n' "${name}" "${repo}" "${nbasis}" "${v1}"
+        [[ "${rbasis}" == observed ]] && observed+=("${name}")
+    done
+    if ((${#observed[@]} == 0)); then
+        printf '  repository assignments: assumed (none observed)\n\n'
+    else
+        printf '  repository assignments: assumed, except observed for: %s\n\n' "${observed[*]}"
+    fi
+
+    printf 'Declared but not needed\n'
+    ((${#CPB_OMITTED[@]} > 0)) || printf '  none\n'
+    for record in "${CPB_OMITTED[@]}"; do
+        printf '  %s: %s\n' "${record%%|*}" "${record#*|}"
+    done
+    printf '\n'
+}
+
+_cpb_plan_observations() {
+    local record kind
+    local -A groups=()
+    for record in "${CPB_OBSERVED[@]}"; do
+        kind="${record#*|}"
+        groups[${kind}]+="${groups[${kind}]:+ }${record%%|*}"
+    done
+    printf 'V1 observations\n'
+    if ((${#CPB_OBSERVED[@]} == 0)); then
+        printf '  none recorded\n\n'
+        return
+    fi
+    printf '  %-26s%s\n' 'source:' "$(cpb_get OS_OBSERVATION_SOURCE)" \
+        'installed, needed:' "${groups['present']:-none}" \
+        'installed, not needed:' "${groups['present-not-required']:-none}" \
+        'absent, needed:' "${groups['absent']:-none}" \
+        'absent, not needed:' "${groups['absent-not-required']:-none}"
+    printf '  an observation is not a verified prerequisite; the check command re-checks every package\n\n'
+}
+
+_cpb_plan_runtime() {
+    local record name strategy repo pkg note private=0 pending=0
+    local -a bundled=()
+    for record in "${CPB_RUNTIME[@]}"; do
+        IFS='|' read -r _ strategy _ <<<"${record}"
+        [[ "${strategy}" == private ]] && private=$((private + 1))
+        [[ "${strategy}" == pending ]] && pending=$((pending + 1))
+    done
+    printf 'Runtime dependency strategy\n'
+    printf '  order:  1 distribution RPM, 2 approved-repository RPM, 3 locally built versioned RPM, 4 isolated private library\n'
+    local summary=none
+    ((private > 0)) && summary="${private}"
+    if ((pending == 1)); then
+        summary+=' (1 pending decision)'
+    elif ((pending > 1)); then
+        summary+=" (${pending} pending decisions)"
+    fi
+    printf '  private runtime libraries planned: %s\n' "${summary}"
+    for record in "${CPB_RUNTIME[@]}"; do
+        IFS='|' read -r name strategy repo pkg note <<<"${record}"
+        if [[ -n "${note}" ]]; then
+            printf '  %-21s %-18s %-10s from %s  %s\n' "${name}" "${strategy}" "${repo}" "${pkg}" "${note}"
+        else
+            printf '  %-21s %-18s %-10s from %s\n' "${name}" "${strategy}" "${repo}" "${pkg}"
+        fi
+    done
+    cpb_get_array PHP_BUNDLED_LIBRARIES bundled
+    for record in "${bundled[@]}"; do
+        _cpb_fields "${CPB_LABEL_PHP}" PHP_BUNDLED_LIBRARIES "${record}" 2 'name|note'
+        _cpb_kv 'bundled with PHP' "${_CPB_F[0]} (${_CPB_F[1]})"
+    done
+    printf '\n'
+}
+
+_cpb_plan_locations() {
+    local prefix service work="${CPB_STATE_DIR}/work/<run-id>"
+    prefix="$(cpb_get PHP_PREFIX)" service="$(cpb_get PHP_SERVICE)"
+    printf 'Locations (planned; plan creates nothing)\n'
+    _cpb_kv 'builder state' "${CPB_STATE_DIR}"
+    _cpb_kv lock "${CPB_STATE_DIR}/lock"
+    _cpb_kv 'source cache' "${CPB_STATE_DIR}/cache/${CPB_SOURCE_SHA256}"
+    _cpb_kv workspace "${work}"
+    _cpb_kv 'build tree' "${work}/build"
+    _cpb_kv 'staging root' "${work}/stage"
+    _cpb_kv candidate "${prefix%/usr}/usr.new-<run-id>"
+    _cpb_kv previous "${prefix%/usr}/usr.prev-<run-id>"
+    _cpb_kv manifests "${CPB_STATE_DIR}/manifests/${service}"
+    _cpb_kv backups "${CPB_STATE_DIR}/backups/${service}/<run-id>"
+    _cpb_kv logs "${CPB_STATE_DIR}/logs/<run-id>.log"
+    _cpb_kv 'workspace decision' 'pending (Q-09): architecture default above; /usr/local/src/cwp-php-builder evaluated'
+    printf '\n'
+}
+
+_cpb_plan_build_environment() {
+    printf 'Build environment (planned)\n'
+    _cpb_kv environment 'env -i with PATH=/usr/bin:/usr/sbin, HOME, LANG=C.UTF-8, TMPDIR=<workspace>/tmp'
+    _cpb_kv 'compiler flags' 'CFLAGS=-O2 -g0, LDFLAGS empty (architecture 5.1; reviewed in P05)'
+    _cpb_kv 'inherited flags' 'none: compiler, linker and pkg-config variables of the caller are not passed'
+    _cpb_kv jobs 'computed at build time: max(1, min(nproc, MemAvailable MiB / 1200))'
+    printf '\n'
+}
+
+_cpb_plan_configure() {
+    local i
+    printf 'Configure arguments (%d, one array element each, in order)\n' "${#CPB_CONFIGURE[@]}"
+    for i in "${!CPB_CONFIGURE[@]}"; do
+        printf '%4d  %s\n' "$((i + 1))" "${CPB_CONFIGURE[i]}"
+    done
+    printf '\n'
+}
+
+_cpb_plan_extensions() {
+    local record name build req version source pin open shown
+    local -a builtin=() bundled=() separate=() optional=()
+    for record in "${CPB_EXTENSIONS[@]}"; do
+        IFS='|' read -r name build req version source pin open <<<"${record}"
+        if [[ "${req}" == optional ]]; then
+            optional+=("$(printf '    %-11s %s' "${name}" "${build}")")
+            continue
+        fi
+        case "${build}" in
+        builtin) builtin+=("${name}") ;;
+        bundled) bundled+=("${name} (${source})") ;;
+        *)
+            shown="${pin}"
+            [[ "${pin}" == sha256:* ]] && shown="${pin:0:19}"
+            [[ "${open}" == - ]] && open='' || open="  open: ${open//,/, }"
+            separate+=("$(printf '    %-11s %-5s %-12s %-8s pin: %s%s' "${name}" "${build}" "${req}" "${version}" "${shown}" "${open}")")
+            ;;
+        esac
+    done
+    printf 'Extensions\n'
+    _cpb_kv 'built in' "$(_cpb_join ', ' "${builtin[@]}")"
+    _cpb_kv bundled "$(_cpb_join ', ' "${bundled[@]}")"
+    printf '  separately compiled:\n'
+    ((${#separate[@]} > 0)) || printf '    none\n'
+    ((${#separate[@]} == 0)) || printf '%s\n' "${separate[@]}"
+    printf '  optional, not selected:\n'
+    ((${#optional[@]} > 0)) || printf '    none\n'
+    ((${#optional[@]} == 0)) || printf '%s\n' "${optional[@]}"
+    printf '\n'
+}
+
+_cpb_plan_phases() {
+    local record phase text prompt
+    local -i n=0
+    printf 'Build phases\n'
+    for record in "${CPB_BUILD_PHASES[@]}"; do
+        IFS='|' read -r phase text prompt <<<"${record}"
+        n+=1
+        printf '%4d  %-15s %-50s %s\n' "${n}" "${phase}" "${text}" "${prompt}"
+    done
+    printf '\nVerification phases\n'
+    for record in "${CPB_VERIFY_PHASES[@]}"; do
+        printf '  %-15s %s\n' "${record%%|*}" "${record#*|}"
+    done
+    printf '\n'
+}
+
+_cpb_plan_open_items() {
+    local record id status text
+    local -a pending=() observation=()
+    for record in "${CPB_OPEN_ITEMS[@]}"; do
+        IFS='|' read -r id status text <<<"${record}"
+        case "${status}" in
+        pending) pending+=("${id}|${text}") ;;
+        observation) observation+=("${id}|${text}") ;;
+        esac
+    done
+    printf 'Blocking items\n'
+    ((${#CPB_BLOCKERS[@]} > 0)) || printf '  none\n'
+    for record in "${CPB_BLOCKERS[@]}"; do
+        _cpb_item "${record%%|*}" "${record#*|}"
+    done
+    printf '\nPending decisions (a documented default applies)\n'
+    ((${#pending[@]} > 0)) || printf '  none\n'
+    for record in "${pending[@]}"; do
+        _cpb_item "${record%%|*}" "${record#*|}"
+    done
+    printf '\nOutstanding observations\n'
+    ((${#observation[@]} > 0)) || printf '  none\n'
+    for record in "${observation[@]}"; do
+        _cpb_item "${record%%|*}" "${record#*|}"
+    done
+}
+
+# cpb_plan_render <profile source description>: print the plan for the
+# model that cpb_resolve produced.
+cpb_plan_render() {
+    printf 'PHP-FPM build plan\n==================\n\n'
+    _cpb_plan_status
+    _cpb_plan_target "$1"
+    _cpb_plan_installation
+    _cpb_plan_repositories
+    _cpb_plan_packages
+    _cpb_plan_observations
+    _cpb_plan_runtime
+    _cpb_plan_locations
+    _cpb_plan_build_environment
+    _cpb_plan_configure
+    _cpb_plan_extensions
+    _cpb_plan_phases
+    _cpb_plan_open_items
+}
