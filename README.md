@@ -1,21 +1,47 @@
 # CWP PHP Builder
 
-Előkészített könyvtárszerkezet AlmaLinux 9 és 10, valamint PHP 8.4, 8.5 és 8.6 számára. Ebben a fázisban nincs futtatható telepítő vagy automatikus import.
+An independent project to build and upgrade PHP-FPM for websites and applications hosted on **Control Web Panel (CWP)** servers. The first target is **PHP 8.5 on AlmaLinux 9 (x86_64)**.
 
-## A mentések bemásolása
+> [!WARNING]
+> **Under development.** There is no production-ready installer yet. The scripts in `builders/` and `hooks/` are historical reference material. Do not run them on a live server.
 
-A saját, ellenőrzött mentéseket használd. A CWP éjszakai frissítése által módosított állományokat külön hasonlítsd össze velük. Az alábbi példák az EL9 és PHP 8.5 pároshoz tartoznak.
+## Why this project exists
 
-| Hely | Tartalom |
-| --- | --- |
-| `hooks/el9/8.5/pre_run/` | gdavif.sh, imap-setup.sh, sodium.sh |
-| `hooks/el9/8.5/external_modules/` | pspell.sh, imap-setup.sh, imagick.sh, memcache.sh, redis.sh, opcache.sh, apcu.sh |
-| `config/el9/8.5/` | Saját configure beállítások, például php85.conf |
-| `builders/` | A saját fordítóscriptek, például build-php-fpm85-el9.sh |
-| `templates/` | Személyes adatoktól megtisztított PHP, FPM, systemd és Monit sablonok |
+A PHP build can succeed even when the compiler, linker and running process each use a different version of the same library.
 
-A két imap-setup.sh külön fázishoz tartozik. Tartsd meg mindkettőt a megfelelő helyen. Az EL10 fájlok az el10 ág alá kerülnek. Csak az ismert célverzióhoz másolj be fájlokat. A többi könyvtár maradhat üresen.
+On one CWP host, a small test program compiled against PCRE2 **10.39** headers, linked against the distribution’s **10.40** library and loaded **10.45** at runtime. It ran successfully even with that mismatch. Clearing the build environment did not change the result.
 
-A globális PCRE2-t telepítő php85.sh nem része a tervezett előkészítésnek. A cél a PHP saját PCRE2-je és a rendszer OpenSSL 3 könyvtára. A generált php85_pre.conf és php85_external.conf nem szükséges.
+This matters because application PHP, command-line workers and the control panel can share libraries. Replacing a library while building PHP for one website can affect other services the next time they start.
 
-A .gitkeep fájlok biztosítják, hogy klónozáskor az üres könyvtárak is létrejöjjenek. Ne commitolj éles poolokat, jelszavakat, kulcsokat vagy hitelesítő adatokat tartalmazó URL-eket.
+## What the builder is designed to do
+
+- Verify which headers and libraries a build actually uses, including those loaded at runtime.
+- Use PHP’s bundled PCRE2 with JIT and the distribution’s OpenSSL 3 libraries.
+- Build and test a candidate separately while the existing PHP-FPM service continues to run.
+- Preserve CWP user pools, socket paths and local configuration without replacing the panel’s own PHP installation.
+- Let operators schedule activation, verify FastCGI responses and roll back to a previously validated build if necessary.
+
+These are design goals. The [roadmap](docs/roadmap.md) and [acceptance criteria](docs/testing/acceptance-criteria.md) describe how each will be tested.
+
+## Who should use it
+
+The project is intended for Linux administrators, hosting operators and developers who maintain CWP servers. At this stage, use a disposable virtual machine to evaluate the project. Other operating systems, architectures and PHP versions remain unverified.
+
+This project is independent of the CWP vendor. Compatibility with a particular CWP release or server configuration is not guaranteed.
+
+## Run the development checks
+
+From the repository root on Linux x86_64, run the following as an unprivileged user. The first command downloads pinned development tools into `.tools/`.
+
+```bash
+tests/tools/fetch-tools.sh
+tests/run.sh
+```
+
+These checks exercise the repository’s tooling and tests. They do not install PHP or certify a server for deployment.
+
+See the [contributing guide](CONTRIBUTING.md), [CWP compatibility notes](docs/architecture/cwp-compatibility.md) and [EL9 integration test plan](docs/testing/el9-integration.md). Remove credentials, customer data and production configuration details before sharing logs or examples.
+
+## Use at your own risk
+
+This software is provided as is, without warranty. You are responsible for reviewing the code, testing it in your environment and maintaining a recovery plan. Changes to PHP or shared libraries can interrupt websites, background jobs and control panel access. Before testing changes on a server, verify that you can restore its backup and access its console independently of CWP.
