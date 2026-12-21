@@ -25,3 +25,25 @@ make_sandbox() {
     git -C "${SANDBOX}" init --quiet
     export SANDBOX
 }
+
+# --- builder (P03) -----------------------------------------------------------
+
+BUILD_SH="${CPB_REPO_ROOT}/build.sh"
+FIXTURE_PROFILES="${CPB_REPO_ROOT}/tests/fixtures/profiles/basic"
+export BUILD_SH FIXTURE_PROFILES
+
+# copy_profiles: copy the basic fixture profile tree to $PROFILES, which
+# tests may then modify.
+copy_profiles() {
+    PROFILES="${BATS_TEST_TMPDIR}/profiles"
+    cp -R "${FIXTURE_PROFILES}" "${PROFILES}"
+    chmod -R o-w "${PROFILES}"
+    export PROFILES
+}
+
+# run_fixture_plan <args...>: run "build.sh plan" against $PROFILES through
+# the test-only --profile-dir switch, with stdout and stderr kept apart.
+run_fixture_plan() {
+    CPB_TEST_ALLOW_PROFILE_DIR=1 run --separate-stderr \
+        "${BUILD_SH}" --profile-dir "${PROFILES}" plan "$@"
+}
