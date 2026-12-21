@@ -67,7 +67,13 @@ OS_PACKAGES=(
     "libavif-devel|devel-header|epel|assumed|upstream|opt:--with-avif"
     "libsodium-devel|devel-header|epel|assumed|upstream|opt:--with-sodium"
     "libargon2-devel|devel-header|crb|assumed|upstream|opt:--with-password-argon2"
-    "libpq-devel|devel-header|appstream|assumed|upstream|opt:--with-pgsql,opt:--with-pdo-pgsql"
+    # V1 (December 2026): libpq and libpq-devel, major version 13, are
+    # available from appstream; libpq-devel contains /usr/bin/pg_config,
+    # /usr/include/libpq-fe.h, /usr/lib64/libpq.so and
+    # /usr/lib64/pkgconfig/libpq.pc. Availability and contents only:
+    # compilation and runtime linkage are unverified (D-9). The RPM release
+    # is deliberately not recorded here.
+    "libpq-devel|devel-header|appstream|observed|upstream|opt:--with-pgsql,opt:--with-pdo-pgsql"
 
     "krb5-devel|ext-dependency|appstream|assumed|dep-map|ext:imap"
     "ImageMagick-devel|ext-dependency|epel|assumed|dep-map|ext:imagick"
@@ -86,7 +92,7 @@ OS_RUNTIME_LIBRARIES=(
     "oniguruma|distribution-rpm|appstream|oniguruma-devel|headers from crb"
     "libicu|distribution-rpm|appstream|libicu-devel|"
     "libargon2|distribution-rpm|appstream|libargon2-devel|headers from crb"
-    "libpq|distribution-rpm|appstream|libpq-devel|client library only; no PostgreSQL server, cluster or external repository"
+    "libpq|distribution-rpm|appstream|libpq-devel|client library only, no server or external repository; V1: available from appstream, major version 13"
     "libtidy|approved-repo-rpm|crb|libtidy-devel|"
     "libavif|approved-repo-rpm|epel|libavif-devel|RPM, never a source build into /usr (F-06, O-05)"
     "libsodium|approved-repo-rpm|epel|libsodium-devel|"
@@ -114,5 +120,5 @@ OS_OPEN_ITEMS=(
     "O-07|observation|CWP panel PHP binary, service and linkage"
     "O-12|observation|CWP Monit template for php-fpm85 and whether Monit is installed"
     "O-18|observation|noexec mounts and free space for the workspace and cache"
-    "O-19|observation|rpm -q and repository of libpq and libpq-devel (version >= 10), and any other installed PostgreSQL client or repository"
+    "O-19|observation|other PostgreSQL clients or repositories on target servers (V1 confirmed libpq and libpq-devel 13 in appstream)"
 )

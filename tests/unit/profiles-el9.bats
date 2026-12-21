@@ -231,9 +231,12 @@ expect_real_profile_error() {
     plan_8514
     run section 'Build packages'
     assert_line --regexp '^    libpq-devel +appstream +need: upstream +V1: not observed$'
+    # V1 confirmed availability from AppStream (not installation), so only
+    # the repository assignment of libpq-devel is observed.
+    assert_line '  repository assignments: assumed, except observed for: libpq-devel'
     plan_8514
     run section 'Runtime dependency strategy'
-    assert_line --regexp '^  libpq +distribution-rpm +appstream +from libpq-devel +client library only'
+    assert_line --regexp '^  libpq +distribution-rpm +appstream +from libpq-devel +client library only.*V1: available from appstream'
     plan_8514
     refute_output --partial 'postgresql-server'
     refute_output --partial 'pgdg'

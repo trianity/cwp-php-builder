@@ -83,7 +83,7 @@ Build packages
     krb5-devel                  appstream  need: dep-map   V1: not observed
   private-decision
     uw-imap-devel               -          need: dep-map   V1: not observed
-  repository assignments: assumed (none observed)
+  repository assignments: assumed, except observed for: libpq-devel
 
 Declared but not needed
   none
@@ -104,7 +104,7 @@ Runtime dependency strategy
   oniguruma             distribution-rpm   appstream  from oniguruma-devel    headers from crb
   libicu                distribution-rpm   appstream  from libicu-devel
   libargon2             distribution-rpm   appstream  from libargon2-devel    headers from crb
-  libpq                 distribution-rpm   appstream  from libpq-devel        client library only; no PostgreSQL server, cluster or external repository
+  libpq                 distribution-rpm   appstream  from libpq-devel        client library only, no server or external repository; V1: available from appstream, major version 13
   libtidy               approved-repo-rpm  crb        from libtidy-devel
   libavif               approved-repo-rpm  epel       from libavif-devel      RPM, never a source build into /usr (F-06, O-05)
   libsodium             approved-repo-rpm  epel       from libsodium-devel
@@ -294,5 +294,5 @@ Outstanding observations
   O-07                    CWP panel PHP binary, service and linkage
   O-12                    CWP Monit template for php-fpm85 and whether Monit is installed
   O-18                    noexec mounts and free space for the workspace and cache
-  O-19                    rpm -q and repository of libpq and libpq-devel (version >= 10), and any other installed PostgreSQL client or repository
+  O-19                    other PostgreSQL clients or repositories on target servers (V1 confirmed libpq and libpq-devel 13 in appstream)
   O-10                    compiled-in MySQL socket /var/lib/mysql/mysql.sock exists on target servers
