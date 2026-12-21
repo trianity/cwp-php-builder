@@ -464,16 +464,22 @@ _cpb_select_packages() {
 _cpb_select_runtime_and_observations() {
     local record name kind
     local -a items=()
+    local -A needed_runtime=()
     CPB_RUNTIME=() CPB_OBSERVED=()
     cpb_get_array OS_RUNTIME_LIBRARIES items
     for record in "${items[@]}"; do
         IFS='|' read -r _ _ _ name _ <<<"${record}"
-        [[ -n "${CPB_PACKAGE_SELECTED[${name}]:-}" ]] && CPB_RUNTIME+=("${record}")
+        if [[ -n "${CPB_PACKAGE_SELECTED[${name}]:-}" ]]; then
+            CPB_RUNTIME+=("${record}")
+            needed_runtime[${record%%|*}]=1
+        fi
     done
+    # An observed name is needed if it is a selected build package or the
+    # runtime library of one.
     for kind in present absent; do
         cpb_get_array "OS_OBSERVED_${kind^^}" items
         for name in "${items[@]}"; do
-            if [[ -n "${CPB_PACKAGE_SELECTED[${name}]:-}" ]]; then
+            if [[ -n "${CPB_PACKAGE_SELECTED[${name}]:-}" || -n "${needed_runtime[${name}]:-}" ]]; then
                 CPB_OBSERVED+=("${name}|${kind}")
             else
                 CPB_OBSERVED+=("${name}|${kind}-not-required")

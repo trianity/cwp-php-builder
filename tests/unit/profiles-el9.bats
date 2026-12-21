@@ -141,10 +141,10 @@ capability() {
 @test "el9: V1 observations are recorded as observed, not as requirements" {
     plan_8514
     run section 'V1 observations'
-    assert_line '  installed, needed:        gcc gcc-c++ make autoconf pkgconf-pkg-config'
+    assert_line '  installed, needed:        gcc gcc-c++ make autoconf pkgconf-pkg-config libxml2-devel libcurl-devel libc-client libpq'
     assert_line '  installed, not needed:    automake'
-    assert_line '  absent, needed:           none'
-    assert_line '  absent, not needed:       libtool bison re2c cmake'
+    assert_line '  absent, needed:           sqlite-devel openssl-devel oniguruma-devel libicu-devel libzip-devel libsodium-devel libavif-devel uw-imap-devel ImageMagick-devel aspell-devel systemd-devel libpq-devel libargon2-devel libtidy-devel'
+    assert_line '  absent, not needed:       libtool bison re2c cmake postgresql-server'
 }
 
 @test "el9: PCRE2 is bundled, and no private runtime library is planned" {
@@ -165,7 +165,7 @@ capability() {
     for id in package:uw-imap-devel pin:imap pin:redis pin:imagick pin:apcu pin:memcache pin:pspell; do
         assert_line --regexp "^  ${id} +"
     done
-    for id in D-1 Q-01 Q-02 Q-03 Q-07 Q-09 Q-10 D-2 D-4 D-6 D-8 D-10 O-01 O-05 O-06 O-07 O-10 O-12 O-18; do
+    for id in D-1 Q-01 Q-02 Q-03 Q-07 Q-09 Q-10 D-2 D-4 D-6 D-8 D-10 O-01 O-05 O-06 O-07 O-10 O-12; do
         assert_line --regexp "^  ${id} +"
     done
 }
@@ -241,16 +241,20 @@ expect_real_profile_error() {
 @test "el9: the PostgreSQL client library is represented, without a server or external repository" {
     plan_8514
     run section 'Build packages'
-    assert_line --regexp '^    libpq-devel +appstream +need: upstream +V1: not observed$'
+    assert_line --regexp '^    libpq-devel +appstream +need: upstream +V1: absent$'
     # V1 confirmed availability from AppStream (not installation), so only
     # the repository assignment of libpq-devel is observed.
     plan_8514
     run section 'Runtime dependency strategy'
-    assert_line --regexp '^  libpq +distribution-rpm +appstream +from libpq-devel +client library only.*V1: available from appstream'
+    assert_line --regexp '^  libpq +distribution-rpm +appstream +from libpq-devel +client library only.*V1: installed'
     plan_8514
-    # The server appears only as a disposable, harness-only test backend.
-    run grep -c 'postgresql-server' <<<"${output}"
-    assert_output 1
+    # The server is never a build package or runtime dependency; it appears
+    # only as a harness-only test backend and as observed absent.
+    run section 'Build packages'
+    refute_output --partial 'postgresql-server'
+    plan_8514
+    run section 'Runtime dependency strategy'
+    refute_output --partial 'postgresql'
     plan_8514
     run section 'Integration test backends (disposable, harness only; never installed by the builder)'
     assert_output --partial 'postgresql-server'
@@ -370,7 +374,7 @@ expect_real_profile_error() {
     refute_output --partial 'cwp'
     plan_8514
     run section 'Pending decisions (a documented default applies)'
-    assert_line --regexp '^  D-1 +.*candidate.*not approved'
+    assert_line --regexp '^  D-1 +.*preferred candidate.*fingerprint'
     plan_8514
     run section 'Blocking items'
     assert_line --regexp '^  package:uw-imap-devel +'
@@ -395,4 +399,43 @@ expect_real_profile_error() {
     assert_failure 7
     run find "${CPB_REPO_ROOT}/profiles" -name '*el10*'
     assert_output ''
+}
+
+@test "el9: O-01 and O-19 are confirmed; complete declarations stay regardless of the baseline" {
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-01 +'
+    assert_line --regexp '^  O-19 +.*no PostgreSQL server'
+    plan_8514
+    run section 'Outstanding observations'
+    refute_line --regexp '^  O-(01|19) '
+    plan_8514
+    # Installed on the baseline, still declared and selected.
+    run section 'Build packages'
+    assert_line --regexp '^    libxml2-devel +appstream +need: upstream +V1: installed$'
+    assert_line --regexp '^    libcurl-devel +appstream +need: upstream +V1: installed$'
+    plan_8514
+    run section 'Runtime dependency strategy'
+    assert_line --regexp '^  libpq +distribution-rpm +'
+    assert_line --regexp '^  libc-client +pending +.*signature verified'
+    run grep -E '13\.23|2007f-30|el9_8' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
+    assert_failure
+}
+
+@test "el9: D-1 records the verified signature and the outstanding fingerprint check" {
+    plan_8514
+    run section 'Pending decisions (a documented default applies)'
+    assert_line --regexp '^  D-1 +.*key ID FD087BA9.*fingerprint'
+    plan_8514
+    run section 'Blocking items'
+    assert_line --regexp '^  package:uw-imap-devel +'
+}
+
+@test "el9: O-18 is confirmed for the test server only, and Q-09 keeps the default" {
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-18 +test server only: .*not universal'
+    plan_8514
+    run section 'Pending decisions (a documented default applies)'
+    assert_line --regexp '^  Q-09 +workspace: /var/lib/cwp-php-builder/work \(default\), or an explicitly configured alternative'
 }

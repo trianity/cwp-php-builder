@@ -81,12 +81,15 @@ OS_PACKAGES=(
     "ImageMagick-devel|ext-dependency|epel|observed|dep-map|ext:imagick"
     "aspell-devel|ext-dependency|crb|observed|dep-map|ext:pspell"
 
-    # D-1 candidate (V1): uw-imap-devel from the CWP repository, version
-    # 2007f, provides the c-client headers and libc-client.so and requires
-    # the matching libc-client; that links libssl.so.3 and libcrypto.so.3
-    # (OPENSSL_3.0.0), libgssapi_krb5.so.2, libkrb5.so.3 and libpam.so.0.
-    # The CWP repository is not an approved repository, so no repository is
-    # named here until provenance and signature are verified.
+    # D-1 preferred candidate (V1): uw-imap-devel from the CWP repository,
+    # version 2007f, provides the c-client headers and libc-client.so and
+    # requires the matching libc-client; that links libssl.so.3 and
+    # libcrypto.so.3 (OPENSSL_3.0.0), libgssapi_krb5.so.2, libkrb5.so.3 and
+    # libpam.so.0, with no OpenSSL 1.1 dependency. Both RPMs were downloaded
+    # over HTTPS from the CWP repository (gpgcheck=1) and passed
+    # rpmkeys --checksig (RSA/SHA256, key ID FD087BA9, matching the
+    # configured CWP key). No repository is named here until the full key
+    # fingerprint is confirmed independently; GPG checks are never disabled.
     "uw-imap-devel|private-decision|-|assumed|dep-map|ext:imap"
 )
 
@@ -100,20 +103,29 @@ OS_RUNTIME_LIBRARIES=(
     "oniguruma|distribution-rpm|appstream|oniguruma-devel|headers from crb"
     "libicu|distribution-rpm|appstream|libicu-devel|"
     "libargon2|distribution-rpm|appstream|libargon2-devel|headers from epel"
-    "libpq|distribution-rpm|appstream|libpq-devel|client library only, no server or external repository; V1: available from appstream, major version 13"
+    "libpq|distribution-rpm|appstream|libpq-devel|client library only, no server or external repository; V1: installed, same version as libpq-devel in appstream"
     "libtidy|approved-repo-rpm|epel|libtidy-devel|"
     "libavif|approved-repo-rpm|epel|libavif-devel|RPM, never a source build into /usr (F-06, O-05)"
     "libsodium|approved-repo-rpm|epel|libsodium-devel|"
     "ImageMagick-libs|approved-repo-rpm|epel|ImageMagick-devel|"
-    "libc-client|pending|-|uw-imap-devel|D-1: candidate is the libc-client RPM matching uw-imap-devel; private build only if integration fails or provenance cannot be approved"
+    "libc-client|pending|-|uw-imap-devel|D-1: CWP repository RPM matching uw-imap-devel, signature verified, installed on the V1 baseline; private build only if integration fails or provenance cannot be approved"
     "krb5-libs|distribution-rpm|baseos|krb5-devel|GSSAPI and Kerberos for libc-client"
 )
 
 # Observation V1 on the disposable EL9 CWP test server: a partial rpm query
 # at one point in time. Neither presence nor absence proves a requirement.
-OS_OBSERVATION_SOURCE="V1, disposable EL9 CWP test server, partial rpm query, December 2026"
-OS_OBSERVED_PRESENT=(gcc gcc-c++ make autoconf automake pkgconf-pkg-config)
-OS_OBSERVED_ABSENT=(libtool bison re2c cmake)
+OS_OBSERVATION_SOURCE="V1, disposable EL9 CWP test server, rpm queries (toolchain, O-01, O-19), December 2026"
+OS_OBSERVED_PRESENT=(
+    gcc gcc-c++ make autoconf automake pkgconf-pkg-config
+    libxml2-devel libcurl-devel libc-client libpq
+)
+OS_OBSERVED_ABSENT=(
+    libtool bison re2c cmake
+    sqlite-devel openssl-devel oniguruma-devel libicu-devel libzip-devel
+    libsodium-devel libavif-devel uw-imap-devel ImageMagick-devel aspell-devel
+    systemd-devel libpq-devel libargon2-devel libtidy-devel
+    postgresql-server
+)
 
 # capability|package|executable|note
 # Disposable backends that the integration harness starts for a contract
@@ -127,11 +139,11 @@ OS_TEST_BACKENDS=(
 
 # id|status|text   (status: blocking, pending, observation, confirmed)
 OS_OPEN_ITEMS=(
-    "D-1|pending|uw-imap-devel and libc-client from the CWP repository are a confirmed candidate for c-client, but repository trust is not approved; RPM provenance and signature, PHP 8.5 compilation, loading, library resolution and IMAP function remain unverified"
+    "D-1|pending|uw-imap-devel and libc-client from the CWP repository are the preferred candidate for c-client (no private build): HTTPS, gpgcheck=1, signatures verified with key ID FD087BA9; open: independent confirmation of the full key fingerprint, PHP 8.5 compilation, loading, runtime linkage and IMAP function"
     "Q-03|pending|builder verifies but never enables crb and epel (default)"
-    "Q-09|pending|workspace: /var/lib/cwp-php-builder/work (default) or /usr/local/src/cwp-php-builder"
+    "Q-09|pending|workspace: /var/lib/cwp-php-builder/work (default), or an explicitly configured alternative that check validates; /usr/local/src/cwp-php-builder evaluated and not adopted"
     "Q-10|pending|CWP Security Audit alerts for RPM-owned and builder-owned files, to be measured on the test server"
-    "O-01|observation|rpm -q of every selected package on a fresh snapshot (V1 covered the toolchain only)"
+    "O-01|confirmed|installed on the baseline: gcc, gcc-c++, make, autoconf, libxml2-devel, libcurl-devel and libc-client (matching uw-imap-devel); every other selected devel package is missing. Declarations stay complete; check (P04) classifies each package"
     "O-03|confirmed|CWP adds the /usr/local library directories (lib, lib64) and /usr/lib to the linker path (cwp-php-libs.conf, cwpsecure-tools.conf); the cache lists a /usr/local copy of libpcre2-8 besides /lib64; libssl and libcrypto 3 resolve to /lib64. Exposure only, not per-binary resolution (D-5 answered)"
     "D-10|pending|actual library resolution of CLI, FPM and extensions, direct and transitive, with the CWP linker path in place: stage in P06, live in P11A (AC-14)"
     "O-04|confirmed|EPEL: ImageMagick-devel, libargon2-devel, libavif-devel, libsodium-devel, libtidy-devel; CRB: aspell-devel, oniguruma-devel; CWP repository: uw-imap-devel; all x86_64. Availability only"
@@ -139,6 +151,6 @@ OS_OPEN_ITEMS=(
     "O-06|observation|cwpsvc user and group exist"
     "O-07|observation|CWP panel PHP binary, service and linkage"
     "O-12|observation|CWP Monit template for php-fpm85 and whether Monit is installed"
-    "O-18|observation|noexec mounts and free space for the workspace and cache"
-    "O-19|observation|other PostgreSQL clients or repositories on target servers (V1 confirmed libpq and libpq-devel 13 in appstream)"
+    "O-18|confirmed|test server only: one root filesystem shared by /tmp, /var/tmp, /var/lib, /opt and /usr/local/src, about 40 GB free, no noexec, user and group quotas enabled. Layouts differ between providers; not universal, check inspects every host"
+    "O-19|confirmed|libpq installed in the version of the AppStream libpq-devel; no PostgreSQL server and no PGDG packages; only libpq-devel needs installing. External repository configuration unverified"
 )

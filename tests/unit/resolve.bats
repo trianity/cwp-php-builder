@@ -655,3 +655,11 @@ copy_profiles_again() {
     assert_success
     refute_line --partial 'blocker FX-4'
 }
+
+@test "dependencies: an observed runtime library of a selected package counts as needed" {
+    edit os/el9.sh 's/^OS_OBSERVED_PRESENT=(gcc make automake)$/OS_OBSERVED_PRESENT=(gcc make automake openssl-libs)/'
+    run resolve
+    assert_success
+    assert_line 'observed openssl-libs present'
+    assert_line 'observed automake present-not-required'
+}

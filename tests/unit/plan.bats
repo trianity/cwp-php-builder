@@ -150,9 +150,24 @@ section() {
     assert_line '  source cache:        /var/lib/cwp-php-builder/cache/45cfff3c339db19426abc6f7e87a5a1b3993e28e1b3b5fa41d20541c6bd5e75e'
     assert_line '  workspace:           /var/lib/cwp-php-builder/work/<run-id>'
     assert_line '  staging root:        /var/lib/cwp-php-builder/work/<run-id>/stage'
-    assert_line '  candidate:           /opt/alt/php-fpm85/usr.new-<run-id>'
-    assert_line '  previous:            /opt/alt/php-fpm85/usr.prev-<run-id>'
+    assert_line '  candidate:           /opt/alt/php-fpm85/usr.new-<build-id>'
+    assert_line '  previous:            /opt/alt/php-fpm85/usr.prev-<operation-id>'
+    assert_line '  failed candidates:   /opt/alt/php-fpm85/usr.failed-<operation-id>'
+    assert_line '  build artifacts:     /var/lib/cwp-php-builder/builds/<build-id>'
+    assert_line '  operation journal:   /var/lib/cwp-php-builder/journal/<operation-id>'
     assert_line '  manifests:           /var/lib/cwp-php-builder/manifests/php-fpm85'
+}
+
+@test "plan: storage is planned per filesystem without inspecting this host" {
+    run_fixture_plan 8.5.14
+    assert_success
+    run section 'Locations (planned; plan creates nothing)'
+    assert_line '  workspace choice:    default above, or an explicitly configured alternative validated by check (P04)'
+    assert_line '  filesystems:         inspected by check (P04), never assumed: mount identity, type, free space and inodes, read-only, noexec, quotas, SELinux'
+    assert_line '  storage:             peak need computed per filesystem by check (P04), shared mounts counted once'
+    assert_line '  activation:          candidate and previous trees stay on the filesystem of the live prefix; rename only, never a cross-filesystem copy'
+    refute_output --partial 'xfs'
+    refute_output --partial 'workspace decision'
 }
 
 @test "plan: configure arguments are numbered, one element per line, in order" {

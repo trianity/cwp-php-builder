@@ -60,41 +60,41 @@ Build packages
     freetype-devel              appstream  need: upstream  V1: not observed
     gmp-devel                   appstream  need: upstream  V1: not observed
     libXpm-devel                appstream  need: upstream  V1: not observed
-    libargon2-devel             epel       need: upstream  V1: not observed
-    libavif-devel               epel       need: upstream  V1: not observed
-    libcurl-devel               appstream  need: upstream  V1: not observed
-    libicu-devel                appstream  need: upstream  V1: not observed
+    libargon2-devel             epel       need: upstream  V1: absent
+    libavif-devel               epel       need: upstream  V1: absent
+    libcurl-devel               appstream  need: upstream  V1: installed
+    libicu-devel                appstream  need: upstream  V1: absent
     libjpeg-turbo-devel         appstream  need: upstream  V1: not observed
     libpng-devel                appstream  need: upstream  V1: not observed
-    libpq-devel                 appstream  need: upstream  V1: not observed
-    libsodium-devel             epel       need: upstream  V1: not observed
-    libtidy-devel               epel       need: upstream  V1: not observed
+    libpq-devel                 appstream  need: upstream  V1: absent
+    libsodium-devel             epel       need: upstream  V1: absent
+    libtidy-devel               epel       need: upstream  V1: absent
     libwebp-devel               appstream  need: upstream  V1: not observed
-    libxml2-devel               appstream  need: upstream  V1: not observed
+    libxml2-devel               appstream  need: upstream  V1: installed
     libxslt-devel               appstream  need: upstream  V1: not observed
-    libzip-devel                appstream  need: upstream  V1: not observed
-    oniguruma-devel             crb        need: upstream  V1: not observed
-    openssl-devel               appstream  need: upstream  V1: not observed
-    sqlite-devel                appstream  need: upstream  V1: not observed
-    systemd-devel               appstream  need: upstream  V1: not observed
+    libzip-devel                appstream  need: upstream  V1: absent
+    oniguruma-devel             crb        need: upstream  V1: absent
+    openssl-devel               appstream  need: upstream  V1: absent
+    sqlite-devel                appstream  need: upstream  V1: absent
+    systemd-devel               appstream  need: upstream  V1: absent
     zlib-devel                  appstream  need: upstream  V1: not observed
   ext-dependency
-    ImageMagick-devel           epel       need: dep-map   V1: not observed
-    aspell-devel                crb        need: dep-map   V1: not observed
+    ImageMagick-devel           epel       need: dep-map   V1: absent
+    aspell-devel                crb        need: dep-map   V1: absent
     krb5-devel                  appstream  need: dep-map   V1: not observed
   private-decision
-    uw-imap-devel               -          need: dep-map   V1: not observed
+    uw-imap-devel               -          need: dep-map   V1: absent
   repository assignments: assumed, except observed for: libargon2-devel libavif-devel libpq-devel libsodium-devel libtidy-devel oniguruma-devel ImageMagick-devel aspell-devel
 
 Declared but not needed
   none
 
 V1 observations
-  source:                   V1, disposable EL9 CWP test server, partial rpm query, December 2026
-  installed, needed:        gcc gcc-c++ make autoconf pkgconf-pkg-config
+  source:                   V1, disposable EL9 CWP test server, rpm queries (toolchain, O-01, O-19), December 2026
+  installed, needed:        gcc gcc-c++ make autoconf pkgconf-pkg-config libxml2-devel libcurl-devel libc-client libpq
   installed, not needed:    automake
-  absent, needed:           none
-  absent, not needed:       libtool bison re2c cmake
+  absent, needed:           sqlite-devel openssl-devel oniguruma-devel libicu-devel libzip-devel libsodium-devel libavif-devel uw-imap-devel ImageMagick-devel aspell-devel systemd-devel libpq-devel libargon2-devel libtidy-devel
+  absent, not needed:       libtool bison re2c cmake postgresql-server
   an observation is not a verified prerequisite; the check command re-checks every package
 
 Runtime dependency strategy
@@ -105,12 +105,12 @@ Runtime dependency strategy
   oniguruma             distribution-rpm   appstream  from oniguruma-devel    headers from crb
   libicu                distribution-rpm   appstream  from libicu-devel
   libargon2             distribution-rpm   appstream  from libargon2-devel    headers from epel
-  libpq                 distribution-rpm   appstream  from libpq-devel        client library only, no server or external repository; V1: available from appstream, major version 13
+  libpq                 distribution-rpm   appstream  from libpq-devel        client library only, no server or external repository; V1: installed, same version as libpq-devel in appstream
   libtidy               approved-repo-rpm  epel       from libtidy-devel
   libavif               approved-repo-rpm  epel       from libavif-devel      RPM, never a source build into /usr (F-06, O-05)
   libsodium             approved-repo-rpm  epel       from libsodium-devel
   ImageMagick-libs      approved-repo-rpm  epel       from ImageMagick-devel
-  libc-client           pending            -          from uw-imap-devel      D-1: candidate is the libc-client RPM matching uw-imap-devel; private build only if integration fails or provenance cannot be approved
+  libc-client           pending            -          from uw-imap-devel      D-1: CWP repository RPM matching uw-imap-devel, signature verified, installed on the V1 baseline; private build only if integration fails or provenance cannot be approved
   krb5-libs             distribution-rpm   baseos     from krb5-devel         GSSAPI and Kerberos for libc-client
   bundled with PHP:    pcre2 (bundled with php-src 8.5.14, JIT enabled; no system or private PCRE2)
 
@@ -121,12 +121,18 @@ Locations (planned; plan creates nothing)
   workspace:           /var/lib/cwp-php-builder/work/<run-id>
   build tree:          /var/lib/cwp-php-builder/work/<run-id>/build
   staging root:        /var/lib/cwp-php-builder/work/<run-id>/stage
-  candidate:           /opt/alt/php-fpm85/usr.new-<run-id>
-  previous:            /opt/alt/php-fpm85/usr.prev-<run-id>
+  candidate:           /opt/alt/php-fpm85/usr.new-<build-id>
+  previous:            /opt/alt/php-fpm85/usr.prev-<operation-id>
+  failed candidates:   /opt/alt/php-fpm85/usr.failed-<operation-id>
+  build artifacts:     /var/lib/cwp-php-builder/builds/<build-id>
+  operation journal:   /var/lib/cwp-php-builder/journal/<operation-id>
   manifests:           /var/lib/cwp-php-builder/manifests/php-fpm85
   backups:             /var/lib/cwp-php-builder/backups/php-fpm85/<run-id>
   logs:                /var/lib/cwp-php-builder/logs/<run-id>.log
-  workspace decision:  pending (Q-09): architecture default above; /usr/local/src/cwp-php-builder evaluated
+  workspace choice:    default above, or an explicitly configured alternative validated by check (P04)
+  filesystems:         inspected by check (P04), never assumed: mount identity, type, free space and inodes, read-only, noexec, quotas, SELinux
+  storage:             peak need computed per filesystem by check (P04), shared mounts counted once
+  activation:          candidate and previous trees stay on the filesystem of the live prefix; rename only, never a cross-filesystem copy
 
 Build environment (planned)
   environment:         env -i with PATH=/usr/bin:/usr/sbin, HOME, LANG=C.UTF-8, TMPDIR=<workspace>/tmp
@@ -329,9 +335,9 @@ Blocking items
   pin:pspell              source pin missing for pspell 1.0.1
 
 Pending decisions (a documented default applies)
-  D-1                     uw-imap-devel and libc-client from the CWP repository are a confirmed candidate for c-client, but repository trust is not approved; RPM provenance and signature, PHP 8.5 compilation, loading, library resolution and IMAP function remain unverified
+  D-1                     uw-imap-devel and libc-client from the CWP repository are the preferred candidate for c-client (no private build): HTTPS, gpgcheck=1, signatures verified with key ID FD087BA9; open: independent confirmation of the full key fingerprint, PHP 8.5 compilation, loading, runtime linkage and IMAP function
   Q-03                    builder verifies but never enables crb and epel (default)
-  Q-09                    workspace: /var/lib/cwp-php-builder/work (default) or /usr/local/src/cwp-php-builder
+  Q-09                    workspace: /var/lib/cwp-php-builder/work (default), or an explicitly configured alternative that check validates; /usr/local/src/cwp-php-builder evaluated and not adopted
   Q-10                    CWP Security Audit alerts for RPM-owned and builder-owned files, to be measured on the test server
   D-10                    actual library resolution of CLI, FPM and extensions, direct and transitive, with the CWP linker path in place: stage in P06, live in P11A (AC-14)
   Q-01                    memcache stays required; the P08 build decides, an exception must be documented
@@ -344,15 +350,15 @@ Pending decisions (a documented default applies)
   D-9                     configure must find libpq through pkg-config (libpq >= 10); its pg_config fallback searches /usr/local (P05 checks config.log)
 
 Outstanding observations
-  O-01                    rpm -q of every selected package on a fresh snapshot (V1 covered the toolchain only)
   O-05                    rpm -V libavif libavif-devel on a production server (D-7)
   O-06                    cwpsvc user and group exist
   O-07                    CWP panel PHP binary, service and linkage
   O-12                    CWP Monit template for php-fpm85 and whether Monit is installed
-  O-18                    noexec mounts and free space for the workspace and cache
-  O-19                    other PostgreSQL clients or repositories on target servers (V1 confirmed libpq and libpq-devel 13 in appstream)
   O-10                    compiled-in MySQL socket /var/lib/mysql/mysql.sock exists on target servers
 
 Confirmed observations
+  O-01                    installed on the baseline: gcc, gcc-c++, make, autoconf, libxml2-devel, libcurl-devel and libc-client (matching uw-imap-devel); every other selected devel package is missing. Declarations stay complete; check (P04) classifies each package
   O-03                    CWP adds the /usr/local library directories (lib, lib64) and /usr/lib to the linker path (cwp-php-libs.conf, cwpsecure-tools.conf); the cache lists a /usr/local copy of libpcre2-8 besides /lib64; libssl and libcrypto 3 resolve to /lib64. Exposure only, not per-binary resolution (D-5 answered)
   O-04                    EPEL: ImageMagick-devel, libargon2-devel, libavif-devel, libsodium-devel, libtidy-devel; CRB: aspell-devel, oniguruma-devel; CWP repository: uw-imap-devel; all x86_64. Availability only
+  O-18                    test server only: one root filesystem shared by /tmp, /var/tmp, /var/lib, /opt and /usr/local/src, about 40 GB free, no noexec, user and group quotas enabled. Layouts differ between providers; not universal, check inspects every host
+  O-19                    libpq installed in the version of the AppStream libpq-devel; no PostgreSQL server and no PGDG packages; only libpq-devel needs installing. External repository configuration unverified

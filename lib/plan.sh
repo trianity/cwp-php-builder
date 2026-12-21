@@ -230,12 +230,18 @@ _cpb_plan_locations() {
     _cpb_kv workspace "${work}"
     _cpb_kv 'build tree' "${work}/build"
     _cpb_kv 'staging root' "${work}/stage"
-    _cpb_kv candidate "${prefix%/usr}/usr.new-<run-id>"
-    _cpb_kv previous "${prefix%/usr}/usr.prev-<run-id>"
+    _cpb_kv candidate "${prefix%/usr}/usr.new-<build-id>"
+    _cpb_kv previous "${prefix%/usr}/usr.prev-<operation-id>"
+    _cpb_kv 'failed candidates' "${prefix%/usr}/usr.failed-<operation-id>"
+    _cpb_kv 'build artifacts' "${CPB_STATE_DIR}/builds/<build-id>"
+    _cpb_kv 'operation journal' "${CPB_STATE_DIR}/journal/<operation-id>"
     _cpb_kv manifests "${CPB_STATE_DIR}/manifests/${service}"
     _cpb_kv backups "${CPB_STATE_DIR}/backups/${service}/<run-id>"
     _cpb_kv logs "${CPB_STATE_DIR}/logs/<run-id>.log"
-    _cpb_kv 'workspace decision' 'pending (Q-09): architecture default above; /usr/local/src/cwp-php-builder evaluated'
+    _cpb_kv 'workspace choice' 'default above, or an explicitly configured alternative validated by check (P04)'
+    _cpb_kv filesystems 'inspected by check (P04), never assumed: mount identity, type, free space and inodes, read-only, noexec, quotas, SELinux'
+    _cpb_kv storage 'peak need computed per filesystem by check (P04), shared mounts counted once'
+    _cpb_kv activation 'candidate and previous trees stay on the filesystem of the live prefix; rename only, never a cross-filesystem copy'
     printf '\n'
 }
 
