@@ -33,14 +33,14 @@ readonly -a CPB_ACTIVATION_PHASES=(
     'lock_journal|exclusive lock, durable operation journal|P11A'
     'inventory|live installation, service, hashes, ownership|P11A'
     'recheck|live configuration unchanged since the build|P11A'
-    'suspend|configured scheduled jobs, workers, monitoring|P11B'
+    'suspend|workers, scheduled jobs, the target'"'"'s Monit check|P11B'
     'drain|graceful worker drain, bounded timeout|P11B'
     'stop|graceful stop of the target FPM service|P11A'
     'swap|directory swap, permissions, SELinux contexts|P11A'
     'start|start the target FPM service|P11A'
     'live_verify|pools, sockets, FastCGI, CLI, panel PHP|P11A'
-    'resume|restore workers, scheduled jobs, monitoring|P11B'
-    'integrate|csf.pignore entries, Monit only if installed|P11C'
+    'resume|restore workers, jobs, recorded Monit state|P11B'
+    'integrate|csf.pignore and Monit only on explicit opt-in|P11C'
     'report|final health checks, report, keep previous tree|P11A'
 )
 
@@ -117,6 +117,11 @@ _cpb_plan_installation() {
     _cpb_kv 'socket directory' "$(cpb_get PHP_SOCKET_DIR)"
     _cpb_kv service "$(cpb_get PHP_SERVICE)"
     _cpb_kv 'unit file' "$(cpb_get PHP_UNIT_FILE)"
+    _cpb_kv 'target state' 'classified by check (P04) from evidence, never from directory existence alone'
+    _cpb_kv 'state classes' 'FRESH_INSTALL CONFIG_ONLY EXISTING_CWP_BUILD EXISTING_CUSTOM_BUILD EXISTING_MANAGED_BUILD PARTIAL_INSTALL INCONSISTENT'
+    _cpb_kv ownership 'builder-owned only with a valid builder manifest; never inferred from paths'
+    _cpb_kv 'first installation' 'needs no previous runtime, service, socket or rollback directory; rollback restores the original absence'
+    _cpb_kv 'directory creation' 'only by an authorized installation phase (P11A), never by plan or check'
     printf '\n'
 }
 
@@ -239,7 +244,7 @@ _cpb_plan_locations() {
     _cpb_kv backups "${CPB_STATE_DIR}/backups/${service}/<run-id>"
     _cpb_kv logs "${CPB_STATE_DIR}/logs/<run-id>.log"
     _cpb_kv 'workspace choice' 'default above, or an explicitly configured alternative validated by check (P04)'
-    _cpb_kv filesystems 'inspected by check (P04), never assumed: mount identity, type, free space and inodes, read-only, noexec, quotas, SELinux'
+    _cpb_kv filesystems 'inspected by check (P04) at the nearest existing parent of a missing path, never assumed: mount identity, type, free space and inodes, read-only, noexec, quotas, SELinux, parent ownership and permissions, symlink safety'
     _cpb_kv storage 'peak need computed per filesystem by check (P04), shared mounts counted once'
     _cpb_kv activation 'candidate and previous trees stay on the filesystem of the live prefix; rename only, never a cross-filesystem copy'
     printf '\n'

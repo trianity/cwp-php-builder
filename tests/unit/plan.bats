@@ -163,7 +163,7 @@ section() {
     assert_success
     run section 'Locations (planned; plan creates nothing)'
     assert_line '  workspace choice:    default above, or an explicitly configured alternative validated by check (P04)'
-    assert_line '  filesystems:         inspected by check (P04), never assumed: mount identity, type, free space and inodes, read-only, noexec, quotas, SELinux'
+    assert_line '  filesystems:         inspected by check (P04) at the nearest existing parent of a missing path, never assumed: mount identity, type, free space and inodes, read-only, noexec, quotas, SELinux, parent ownership and permissions, symlink safety'
     assert_line '  storage:             peak need computed per filesystem by check (P04), shared mounts counted once'
     assert_line '  activation:          candidate and previous trees stay on the filesystem of the live prefix; rename only, never a cross-filesystem copy'
     refute_output --partial 'xfs'
@@ -218,6 +218,11 @@ section() {
     assert_line --regexp '^   5  drain +.*bounded timeout'
     assert_line --regexp '^   7  swap +'
     assert_line --regexp '^  12  report +'
+    run_fixture_plan 8.5.14
+    run section 'Activation phases (activate <build-id>, journaled, separate from the build)'
+    assert_line --regexp "^   4  suspend +workers, scheduled jobs, the target's Monit check +P11B$"
+    assert_line --regexp '^  10  resume +restore workers, jobs, recorded Monit state +P11B$'
+    assert_line --regexp '^  11  integrate +csf.pignore and Monit only on explicit opt-in +P11C$'
     run_fixture_plan 8.5.14
     run section 'Verification phases'
     assert_line --partial 'stage_verify'
@@ -473,4 +478,18 @@ run_with_stubs() {
     run_fixture_plan 8.5.14
     run section 'Verification phases'
     assert_line '  live_verify     service active, pools, sockets, FastCGI, CLI; CWP panel PHP: both panel FPM services not restarted, mapped libraries, hashes and linker configuration unchanged, panel answers (P11A)'
+}
+
+@test "plan: the target installation state is classified from evidence, not assumed" {
+    run_fixture_plan 8.5.14
+    assert_success
+    run section 'Installation (CWP contract)'
+    assert_line '  target state:        classified by check (P04) from evidence, never from directory existence alone'
+    assert_line '  state classes:       FRESH_INSTALL CONFIG_ONLY EXISTING_CWP_BUILD EXISTING_CUSTOM_BUILD EXISTING_MANAGED_BUILD PARTIAL_INSTALL INCONSISTENT'
+    assert_line '  ownership:           builder-owned only with a valid builder manifest; never inferred from paths'
+    assert_line '  first installation:  needs no previous runtime, service, socket or rollback directory; rollback restores the original absence'
+    assert_line '  directory creation:  only by an authorized installation phase (P11A), never by plan or check'
+    run_fixture_plan 8.5.14
+    run section 'Locations (planned; plan creates nothing)'
+    assert_line --regexp '^  filesystems: +inspected by check \(P04\) at the nearest existing parent of a missing path, never assumed: '
 }

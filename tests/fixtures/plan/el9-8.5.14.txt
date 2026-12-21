@@ -38,6 +38,11 @@ Installation (CWP contract)
   socket directory:    /opt/alt/php-fpm85/usr/var/sockets
   service:             php-fpm85
   unit file:           /usr/lib/systemd/system/php-fpm85.service
+  target state:        classified by check (P04) from evidence, never from directory existence alone
+  state classes:       FRESH_INSTALL CONFIG_ONLY EXISTING_CWP_BUILD EXISTING_CUSTOM_BUILD EXISTING_MANAGED_BUILD PARTIAL_INSTALL INCONSISTENT
+  ownership:           builder-owned only with a valid builder manifest; never inferred from paths
+  first installation:  needs no previous runtime, service, socket or rollback directory; rollback restores the original absence
+  directory creation:  only by an authorized installation phase (P11A), never by plan or check
 
 Repositories
   baseos         distribution  AlmaLinux 9 BaseOS
@@ -130,7 +135,7 @@ Locations (planned; plan creates nothing)
   backups:             /var/lib/cwp-php-builder/backups/php-fpm85/<run-id>
   logs:                /var/lib/cwp-php-builder/logs/<run-id>.log
   workspace choice:    default above, or an explicitly configured alternative validated by check (P04)
-  filesystems:         inspected by check (P04), never assumed: mount identity, type, free space and inodes, read-only, noexec, quotas, SELinux
+  filesystems:         inspected by check (P04) at the nearest existing parent of a missing path, never assumed: mount identity, type, free space and inodes, read-only, noexec, quotas, SELinux, parent ownership and permissions, symlink safety
   storage:             peak need computed per filesystem by check (P04), shared mounts counted once
   activation:          candidate and previous trees stay on the filesystem of the live prefix; rename only, never a cross-filesystem copy
 
@@ -309,14 +314,14 @@ Activation phases (activate <build-id>, journaled, separate from the build)
    1  lock_journal    exclusive lock, durable operation journal          P11A
    2  inventory       live installation, service, hashes, ownership      P11A
    3  recheck         live configuration unchanged since the build       P11A
-   4  suspend         configured scheduled jobs, workers, monitoring     P11B
+   4  suspend         workers, scheduled jobs, the target's Monit check  P11B
    5  drain           graceful worker drain, bounded timeout             P11B
    6  stop            graceful stop of the target FPM service            P11A
    7  swap            directory swap, permissions, SELinux contexts      P11A
    8  start           start the target FPM service                       P11A
    9  live_verify     pools, sockets, FastCGI, CLI, panel PHP            P11A
-  10  resume          restore workers, scheduled jobs, monitoring        P11B
-  11  integrate       csf.pignore entries, Monit only if installed       P11C
+  10  resume          restore workers, jobs, recorded Monit state        P11B
+  11  integrate       csf.pignore and Monit only on explicit opt-in      P11C
   12  report          final health checks, report, keep previous tree    P11A
 
 Verification phases
@@ -351,7 +356,6 @@ Pending decisions (a documented default applies)
 
 Outstanding observations
   O-05                    rpm -V libavif libavif-devel on a production server (D-7)
-  O-12                    CWP Monit template for php-fpm85 and whether Monit is installed
   O-10                    compiled-in MySQL socket /var/lib/mysql/mysql.sock exists on target servers
 
 Confirmed observations
@@ -361,5 +365,8 @@ Confirmed observations
   O-06                    cwpsvc user and group exist on the test server (nologin shell, home under the CWP tree); identities are resolved through NSS at run time, never hard-coded, never created or changed by the builder
   O-07                    panel PHP: cwp-phpfpm and cwpsrv-phpfpm run the same CWP php-fpm (php71 directory) with different configurations, Restart=always, cwp-phpfpm with an AI-Robot OnFailure unit; their running masters map libssl and libcrypto 3 from /usr/lib64 and the CWP libpcre2-8 from the /usr/local library directory: actual runtime dependency confirmed
   O-20                    panel PHP version is read from the binary: the 8.3 series with external PCRE2 (JIT on) and OpenSSL 3; php71 is a legacy name that a CWP update may change, so neither prefix nor version is ever inferred from it
+  O-21                    csf.pignore lists the panel php-fpm executable twice (operator-managed duplicate: reported, never removed); no application PHP-FPM entry; new exclusions are added only with explicit operator approval, never duplicated, never for generic PHP CLI binaries
+  O-22                    fresh CWP before any PHP selector run: /opt/alt absent, the panel PHP and global PHP configuration directories present without a global PHP binary; directory existence does not establish installation state, and a first installation is supported; the global php.d and the prebuild INI directory hold extension INI files that differ (mbstring only in the prebuild set): neither origin nor loaded modules are inferred from INI files, and none is copied
+  O-12                    Monit is optional (installed and started by the operator on the test server); the CWP php-fpm85 template is a reference, not builder-owned: it matches the master by FPM configuration path, uses systemctl, checks the cwpsvc socket and runs AI-Robot on restart; a CWP cron reportedly rewrites unmarked checks (unverified); Monit running with no application check configured, a supported state: existing monitoring is preserved and PHP-FPM monitoring is registered only on explicit opt-in; Monit is never installed, enabled or started by the builder
   O-18                    test server only: one root filesystem shared by /tmp, /var/tmp, /var/lib, /opt and /usr/local/src, about 40 GB free, no noexec, user and group quotas enabled. Layouts differ between providers; not universal, check inspects every host
   O-19                    libpq installed in the version of the AppStream libpq-devel; no PostgreSQL server and no PGDG packages; only libpq-devel needs installing. External repository configuration unverified

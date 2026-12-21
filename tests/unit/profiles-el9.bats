@@ -467,3 +467,37 @@ expect_real_profile_error() {
     run grep -E '\b(987|986)\b' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
     assert_failure
 }
+
+@test "el9: O-12 records Monit as optional and operator-owned, without versions" {
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-12 +Monit is optional .*CWP php-fpm85 template is a reference.*no application check configured.*PHP-FPM monitoring is registered only on explicit opt-in.*never installed, enabled or started by the builder'
+    plan_8514
+    run section 'Outstanding observations'
+    refute_line --regexp '^  O-12 '
+    plan_8514
+    run section 'Build packages'
+    refute_output --partial 'monit'
+    run grep -E '6\.0\.0|cwp-monit-fast' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
+    assert_failure
+}
+
+@test "el9: O-21 records the csf.pignore baseline without the panel prefix" {
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-21 +csf.pignore lists the panel php-fpm executable twice.*reported, never removed.*no application PHP-FPM entry.*explicit operator approval'
+    plan_8514
+    run section 'Outstanding observations'
+    refute_line --regexp '^  O-21 '
+    assert_line --regexp '^  O-10 +compiled-in MySQL socket'
+    run grep -E 'php71/sbin' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
+    assert_failure
+}
+
+@test "el9: O-22 records a fresh CWP and inherited INI files as evidence, not origin" {
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-22 +fresh CWP before any PHP selector run: .*a first installation is supported.*prebuild INI directory.*neither origin nor loaded modules are inferred from INI files'
+    run grep -E 'cdn|CDN' "${CPB_REPO_ROOT}/profiles/os/el9.sh" "${CPB_REPO_ROOT}/profiles/php/8.5.sh"
+    assert_failure
+}
