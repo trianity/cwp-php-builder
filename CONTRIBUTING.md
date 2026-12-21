@@ -1,0 +1,91 @@
+# Contributing
+
+This repository is developed test-first. Every change starts with a failing test that describes the observable behaviour, then the smallest implementation that makes it pass. Read [docs/roadmap.md](docs/roadmap.md) for the order of work and [docs/testing/acceptance-criteria.md](docs/testing/acceptance-criteria.md) for the test levels.
+
+## Quick start
+
+```bash
+tests/tools/fetch-tools.sh   # once: pinned ShellCheck, shfmt, Bats into .tools/
+tests/run.sh                 # all local gates: syntax shellcheck shfmt policy unit
+tests/run.sh policy unit     # selected stages
+```
+
+Neither command needs root or touches anything outside the repository. `fetch-tools.sh` downloads only the pinned versions over HTTPS and verifies them; `.tools/` is ignored by Git.
+
+## Local gates (`tests/run.sh`)
+
+| Stage | Tool | Passes when |
+| --- | --- | --- |
+| `syntax` | `bash -n` | every project shell file parses |
+| `shellcheck` | pinned ShellCheck, `--severity=style -x` | zero findings |
+| `shfmt` | pinned shfmt, `--diff --indent 4` (`.bats` files in bats dialect) | no formatting diff |
+| `policy` | `tests/policy/check-policy.sh` | no policy violation |
+| `unit` | pinned Bats on `tests/unit/` | all tests pass |
+
+Exit codes: `0` passed, `1` a stage failed, `2` usage error, `3` a pinned tool is missing.
+
+Gated files are all project files except `builders/`, `hooks/`, `docs/`, `.tools/` and `tests/reports/`. Untracked new files are included, so a check runs before `git add`.
+
+## Legacy material
+
+`builders/` and `hooks/` are unchanged reference material from CWP servers. They are never executed, sourced or modified by new code, and they are not gated. `tests/run.sh --legacy-report` regenerates the informational baseline in `tests/reports/legacy-baseline.txt` (ShellCheck and policy findings for those files).
+
+## Policy rules
+
+| Rule | Forbids | Why (audit finding) |
+| --- | --- | --- |
+| CPB000 | invalid or misplaced allow annotations | keeps exceptions reviewable |
+| CPB001 | references to `/usr/local/cwp/.conf` | no generated CWP build configuration (F-03) |
+| CPB002 | references to the live CWP hook tree or `/scripts/*` | CWP updates change those files (F-01) |
+| CPB003 | use of `builders/build-php-fpm*` or `hooks/elN/` | legacy material is evidence, not code |
+| CPB010 | `ldconfig` | no global linker cache changes (F-11) |
+| CPB011 | `/usr/local/lib`, `/usr/local/lib64`, `/etc/ld.so.conf*`, `/etc/ld.so.preload` | no global library locations (F-01, F-11) |
+| CPB012 | `LD_LIBRARY_PATH`, `LD_PRELOAD` | runtime linkage must not depend on the environment |
+| CPB013 | `--with-external-pcre` | PHP uses its bundled PCRE2 with JIT (F-01) |
+| CPB020 | `http://` | HTTPS only (F-10) |
+| CPB021 | `curl -k`, `--insecure`, `--no-check-certificate`, `GIT_SSL_NO_VERIFY`, `sslverify=0` | certificate verification stays on |
+| CPB022 | `wget`/`curl` of a URL without a scheme | implicit HTTP (F-10) |
+| CPB023 | `pecl.php.net/get/<name>` without a version | every source is pinned (F-10) |
+| CPB030 | `eval` | no dynamic code execution |
+| CPB031 | download piped into a shell | downloads are verified before use |
+| CPB040 | GitHub workflow triggers other than `workflow_dispatch` | workflows are manual-dispatch only |
+| CPB041 | GitHub workflow without `workflow_dispatch` | same |
+
+Full-line comments are not checked, so documentation comments may name forbidden things.
+
+Exceptions must be explicit and carry a reason:
+
+```bash
+ldconfig -p | grep pcre2   # policy-allow: CPB010 read-only listing in a diagnostic
+```
+
+A file under `tests/` that must contain samples may declare, within its first 10 lines:
+
+```bash
+# policy-file-allow: CPB010,CPB020 samples for the policy tests
+```
+
+`ALL` is accepted instead of a list. File-level allows outside `tests/` are themselves a violation.
+
+## Writing tests
+
+- Unit and fixture tests live in `tests/unit/*.bats` and start with `load test_helper`, which loads `bats-support` and `bats-assert` from `.tools/` and provides `make_sandbox` and `write_file`.
+- Generate violation samples inside `$BATS_TEST_TMPDIR`; do not commit files that contain real violations.
+- No test may need root, network access (except `fetch-tools.sh` itself), a CWP server or production data. VPS tests belong to [docs/testing/el9-integration.md](docs/testing/el9-integration.md) and are run by the operator.
+- Never put real host names, addresses, tokens or credentials in fixtures; use `example.org` and `example.invalid`.
+
+## Updating a pinned tool
+
+1. Edit the line in `tests/tools/tools.lock`: version, URL and pin. For release assets use the sha256 digest published on the GitHub release; for Git tools use the commit the tag resolves to.
+2. Run `tests/tools/fetch-tools.sh` and `tests/run.sh`.
+3. Commit the lock change together with any fixes it requires.
+
+Only Linux x86_64 is pinned at present.
+
+## Continuous integration
+
+`.github/workflows/checks.yml` runs the same commands and is triggered only by manual dispatch. Do not add `push`, `pull_request`, `schedule` or other triggers; the policy stage rejects them.
+
+## Commits and pull requests
+
+Work on a branch, keep each roadmap prompt in its own pull request, and open it as a draft until the operator reviews it. Write documentation and commit messages in English.

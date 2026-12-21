@@ -1,0 +1,15 @@
+# Pinned development tools for the local test suite (Linux x86_64).
+# Read by tests/tools/fetch-tools.sh as data; never sourced.
+#
+# Fields: name kind version url pin
+#   kind archive  -> pin is sha256:<hex> of the downloaded archive
+#   kind binary   -> pin is sha256:<hex> of the downloaded file
+#   kind git      -> pin is the full commit SHA that the tag must resolve to
+#
+# sha256 values are the digests GitHub publishes for the release assets.
+# Git pins are the commits the release tags pointed to when pinned (2026-12-21).
+shellcheck   archive v0.12.0 https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz sha256:28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+shfmt        binary  v3.15.0 https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64 sha256:f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41
+bats-core    git     v1.14.0 https://github.com/bats-core/bats-core.git eb7f42f8d608ac693d7a4b67474f6714ea68cfc5
+bats-support git     v0.3.0  https://github.com/bats-core/bats-support.git 24a72e14349690bcbf7c151b9d2d1cdd32d36eb1
+bats-assert  git     v2.2.4  https://github.com/bats-core/bats-assert.git f1e9280eaae8f86cbe278a687e6ba755bc802c1a

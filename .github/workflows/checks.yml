@@ -1,0 +1,24 @@
+# Local test suite (L1 static checks and L2 unit tests) on demand.
+# Manual dispatch only: tests/policy/check-policy.sh (CPB040/CPB041) rejects
+# any other trigger. No secrets, no deployment, no server access.
+name: checks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch pinned tools
+        run: tests/tools/fetch-tools.sh
+      - name: Run tests
+        run: tests/run.sh
