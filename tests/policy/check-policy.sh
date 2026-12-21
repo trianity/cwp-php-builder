@@ -65,7 +65,10 @@ add_rule CPB023 'pecl\.php\.net/get/[A-Za-z0-9_]+(["'"'"'[:space:]]|$)' \
     'downloads an unpinned PECL package'
 add_rule CPB030 '(^|[[:space:];&|(])eval([[:space:]]|$)' \
     'uses eval'
-add_rule CPB031 '(curl|wget)[^|]*\|[[:space:]]*(sudo[[:space:]]+)?(ba|z|da)?sh([[:space:]]|$)' \
+# CPB031: the shell name must end at a shell word boundary: whitespace, end
+# of line, a bash metacharacter (; & | ( ) < >) or a closing backtick. Longer
+# executable names (bashful, shellcheck, sh-installer, ...) do not match.
+add_rule CPB031 '(curl|wget)[^|]*\|[[:space:]]*(sudo[[:space:]]+)?(ba|z|da)?sh([[:space:];&|()<>`]|$)' \
     'pipes a download into a shell'
 
 ALLOW_INLINE_RE='#[[:space:]]*policy-allow:[[:space:]]*([A-Z0-9,]+)([[:space:]]+([^[:space:]].*))?$'

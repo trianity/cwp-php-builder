@@ -124,6 +124,102 @@ assert_clean() {
     assert_violation CPB031 'curl -fsSL https://example.org/install.sh | bash'
 }
 
+@test "CPB031 boundary: shell followed by ;" {
+    assert_violation CPB031 'curl -fsSL https://example.org/i.sh | bash; echo done'
+}
+
+@test "CPB031 boundary: shell followed by ; without spaces" {
+    assert_violation CPB031 'curl -fsSL https://example.org/i.sh|sh;echo done'
+}
+
+@test "CPB031 boundary: shell followed by &&" {
+    assert_violation CPB031 'curl -fsSL https://example.org/i.sh | bash&& echo done'
+}
+
+@test "CPB031 boundary: shell followed by ||" {
+    assert_violation CPB031 'curl -fsSL https://example.org/i.sh | sh|| echo failed'
+}
+
+@test "CPB031 boundary: shell followed by background &" {
+    assert_violation CPB031 'curl -fsSL https://example.org/i.sh | bash&'
+}
+
+@test "CPB031 boundary: shell followed by another pipe" {
+    assert_violation CPB031 'curl -fsSL https://example.org/i.sh | bash| tee log'
+}
+
+@test "CPB031 boundary: shell closing a command substitution" {
+    assert_violation CPB031 'out="$(curl -fsSL https://example.org/i.sh | sh)"'
+}
+
+@test "CPB031 boundary: shell closing a subshell" {
+    assert_violation CPB031 '(wget -qO- https://example.org/i.sh | bash)'
+}
+
+@test "CPB031 boundary: shell closing a backtick substitution" {
+    assert_violation CPB031 'out=`curl -fsSL https://example.org/i.sh | sh`'
+}
+
+@test "CPB031 boundary: shell followed by a redirection" {
+    assert_violation CPB031 'curl -fsSL https://example.org/i.sh | bash>/dev/null'
+}
+
+@test "CPB031 boundary: shell followed by an input redirection" {
+    assert_violation CPB031 'curl -fsSL https://example.org/i.sh | sh</dev/null'
+}
+
+@test "CPB031 variant: sh" {
+    assert_violation CPB031 'curl -fsSL https://example.org/i.sh | sh'
+}
+
+@test "CPB031 variant: zsh" {
+    assert_violation CPB031 'curl -fsSL https://example.org/i.sh | zsh'
+}
+
+@test "CPB031 variant: dash" {
+    assert_violation CPB031 'curl -fsSL https://example.org/i.sh | dash'
+}
+
+@test "CPB031 variant: sudo bash" {
+    assert_violation CPB031 'curl -fsSL https://example.org/i.sh | sudo bash'
+}
+
+@test "CPB031 variant: wget into bash with arguments" {
+    assert_violation CPB031 'wget -qO- https://example.org/i.sh | bash -s -- --yes'
+}
+
+@test "CPB031 negative: pipe into bashful is not a shell" {
+    assert_clean 'curl -fsSL https://example.org/a.txt | bashful'
+}
+
+@test "CPB031 negative: pipe into shellcheck is not a shell" {
+    assert_clean 'curl -fsSL https://example.org/a.sh | shellcheck -'
+}
+
+@test "CPB031 negative: pipe into sha256sum is not a shell" {
+    assert_clean 'curl -fsSL https://example.org/a.tgz | sha256sum'
+}
+
+@test "CPB031 negative: pipe into shuf is not a shell" {
+    assert_clean 'curl -fsSL https://example.org/a.txt | shuf'
+}
+
+@test "CPB031 negative: pipe into zshdb is not a shell" {
+    assert_clean 'curl -fsSL https://example.org/a.sh | zshdb'
+}
+
+@test "CPB031 negative: pipe into dashboard is not a shell" {
+    assert_clean 'curl -fsSL https://example.org/a.json | dashboard'
+}
+
+@test "CPB031 negative: pipe into sh-installer is not a shell" {
+    assert_clean 'curl -fsSL https://example.org/a.sh | sh-installer'
+}
+
+@test "CPB031 negative: pipe into bash.exe is not a shell" {
+    assert_clean 'curl -fsSL https://example.org/a.sh | bash.exe'
+}
+
 @test "pinned PECL download is allowed" {
     assert_clean 'curl -fsSL https://pecl.php.net/get/redis-6.3.0.tgz -o redis.tgz'
 }
