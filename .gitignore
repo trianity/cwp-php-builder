@@ -6,4 +6,5 @@
 *.tar.*
 /sources/
 /build/
-/.idea
+/.idea/
+/.tools/

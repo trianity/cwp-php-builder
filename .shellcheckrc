@@ -1,0 +1,3 @@
+# Editor defaults; tests/run.sh passes the same options explicitly.
+external-sources=true
+source-path=SCRIPTDIR
