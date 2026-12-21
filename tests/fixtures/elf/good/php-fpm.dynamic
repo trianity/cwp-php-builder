@@ -1,0 +1,12 @@
+# Synthetic, not a recorded binary: the shape the P06 linkage check accepts
+# for a new php-fpm: distribution OpenSSL 3 only, bundled PCRE2 (no libpcre
+# or libpcre2 entry), no RPATH and no RUNPATH.
+
+Dynamic section at offset 0x0 contains 6 entries:
+  Tag        Type                         Name/Value
+ 0x0000000000000001 (NEEDED)             Shared library: [libxml2.so.2]
+ 0x0000000000000001 (NEEDED)             Shared library: [libssl.so.3]
+ 0x0000000000000001 (NEEDED)             Shared library: [libcrypto.so.3]
+ 0x0000000000000001 (NEEDED)             Shared library: [libcurl.so.4]
+ 0x0000000000000001 (NEEDED)             Shared library: [libsystemd.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]

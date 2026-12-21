@@ -1,0 +1,9 @@
+# Synthetic, scenario Q: php-fpm -t fails because of a pool configuration
+# error while the PCRE2 functional and JIT checks pass. It must not be
+# counted as a PCRE2 failure.
+failure=fpm-config
+fpm.test=failed
+fpm.error=invalid pool configuration
+pcre.functional=ok
+pcre.jit=1
+verdict=not-pcre2

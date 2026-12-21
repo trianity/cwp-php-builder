@@ -1,0 +1,26 @@
+# policy-file-allow: CPB011 the host shadow copy lies in the /usr/local library directory
+# Synthetic clean control: all four phases resolve to the expected
+# distribution build. A second copy exists on the host but the candidate
+# does not use it: a host warning, not a candidate violation.
+dependency=libpcre2-8
+expected.provider=pcre2-devel
+expected.includedir=/usr/include
+expected.libdir=/usr/lib64
+expected.version=B
+metadata.tool=pkg-config
+metadata.version=B
+metadata.includedir=/usr/include
+header.path=/usr/include/pcre2.h
+header.version=B
+link.path=/usr/lib64/libpcre2-8.so.0.11.0
+link.version=B
+link.soname=libpcre2-8.so.0
+link.owner=pcre2
+runtime.path=/usr/lib64/libpcre2-8.so.0.11.0
+runtime.version=B
+runtime.soname=libpcre2-8.so.0
+runtime.owner=pcre2
+host.shadow=/usr/local/lib/libpcre2-8.so.0
+build=succeeded
+run=succeeded
+verdict=host-warning

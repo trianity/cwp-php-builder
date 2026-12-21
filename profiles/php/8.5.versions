@@ -1,0 +1,12 @@
+# PHP 8.5 release manifest: "<version> <sha256> <url>", one release per line.
+# Data, not code: a version resolves only when it is listed here exactly; a
+# newer release is never chosen. Format: docs/architecture/profiles.md.
+#
+# provenance 8.5.14: sha256 published by php.net in the release record
+#   https://www.php.net/releases/index.php?json&version=8.5.14 (17 Dec 2026);
+#   equal to the sha256 of the archive downloaded from the URL below; the
+#   detached signature php-8.5.14.tar.xz.asc verified as a good signature by
+#   release manager key D95C03BC702BE9515344AE3374E44BC9067701A5 from
+#   https://www.php.net/distributions/php-keyring.gpg. Checked 2026-12-21.
+#   The keyring came from the same HTTPS origin as the archive.
+8.5.14 1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e https://www.php.net/distributions/php-8.5.14.tar.xz

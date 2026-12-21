@@ -6,12 +6,12 @@ Scope: AlmaLinux 9 x86_64, PHP 8.5.14, PHP-FPM, NTS. Evidence tags (**[R] [H] [X
 
 | Class | Meaning | Members (milestone 1) |
 | --- | --- | --- |
-| **A** OS-managed | AlmaLinux / EPEL / CRB RPMs | Toolchain, all `-devel` libraries in §4, OpenSSL 3, ImageMagick, aspell, libsodium, libargon2, libavif |
+| **A** OS-managed | AlmaLinux / EPEL / CRB RPMs | Toolchain, all `-devel` libraries in §4, OpenSSL 3, ImageMagick, aspell, libsodium, libargon2, libavif, libpq (PostgreSQL client) |
 | **B** Private, builder-owned | Compiled by the builder into an isolated prefix | **None required.** Contingency only: UW c-client if no trusted RPM exists (O-04) |
-| **C** PHP-bundled | Shipped and maintained in `php-src` | PCRE2 (with JIT), OPcache, mysqlnd, libgd, libmbfl, bcmath, sockets, pcntl, posix, sysv*, exif, ftp, calendar, soap, phar, the 8.5 URI extension libraries [A] |
+| **C** PHP-bundled | Shipped and maintained in `php-src` | PCRE2 (with JIT), OPcache, mysqlnd, pgsql and pdo_pgsql (against system libpq), libgd, libmbfl, bcmath, sockets, pcntl, posix, sysv*, exif, ftp, calendar, soap, phar, the 8.5 URI extension libraries [A] |
 | **D** CWP runtime contracts | Must stay compatible | Prefix layout, `cwpsvc`, `php-fpm85.service`, pools, sockets, Apache `proxy_fcgi`, `csf.pignore`, Monit. See [cwp-compatibility.md](cwp-compatibility.md) |
 | **E** External PHP extensions | Built with `phpize` after PHP is staged | imap (fork 1.1.2), redis, imagick, apcu, memcache, pspell |
-| **F** Optional | Only when explicitly selected | memcached, mongodb, xdebug, ioncube, sourceguardian, ssh2, yaz, mailparse, uploadprogress, sqlsrv, ldap, pgsql, firebird; Redis/Memcached **servers** |
+| **F** Optional | Only when explicitly selected | memcached, mongodb, xdebug, ioncube, sourceguardian, ssh2, yaz, mailparse, uploadprogress, sqlsrv, ldap, firebird; Redis/Memcached **servers** |
 | **G** Obsolete / removed | Removed with justification | §5 |
 
 ## 2. Dependency inventory
@@ -32,15 +32,16 @@ Scope: AlmaLinux 9 x86_64, PHP 8.5.14, PHP-FPM, NTS. Evidence tags (**[R] [H] [X
 | libxslt | A | xsl | both | assumed | `libxslt-devel` | [A] |
 | libjpeg, libpng, freetype, libwebp, libXpm | A | gd | both | assumed | `libjpeg-turbo-devel libpng-devel freetype-devel libwebp-devel libXpm-devel` | [A] |
 | libavif | A | gd AVIF | both | RPM 1.1.1, but pkg-config reported 0.11.1 (F-06) | `libavif-devel` (EPEL); verify `.pc` belongs to the RPM (O-05) | [H] `php85-build.log:23,394` |
-| gettext | A | gettext | build | assumed | `gettext-devel` | [A] |
+| gettext | A | gettext | build | assumed | none: glibc provides `libintl.h` (P03, verified in the 8.5.14 archive) | [X] |
 | libsodium | A | sodium (`--with-sodium`) | both | `pre_run/sodium.sh` (EPEL) | `libsodium-devel` | `hooks/el9/8.5/pre_run/sodium.sh:22-25` |
 | libargon2 | A | password-argon2 | both | builder list | `libargon2-devel` | `builders/build-php-fpm85-el9.sh:27` |
+| libpq (PostgreSQL client) | A | pgsql, pdo_pgsql (required since P03A) | both | not used today | `libpq-devel` (AppStream, observed in V1: major version 13, ships `libpq.pc` and `pg_config`); runtime `libpq`; no server | `ext/pgsql/config.m4`, `build/php.m4` `PHP_SETUP_PGSQL` (libpq ≥ 10) of 8.5.14 |
 | systemd-devel | A | `--with-fpm-systemd` (proposed) | build | not used today | `systemd-devel` | [A] §3 |
-| UW c-client (`uw-imap-devel`) | A (B contingency) | imap extension | both | `2007f-30.el9.remi` installed from CWP HTTP repo | Trusted repo pinned by GPG key, otherwise private static build | F-05, O-04 |
+| UW c-client (`uw-imap-devel`) | A (B contingency) | imap extension | both | `2007f-30.el9.remi` installed from CWP HTTP repo | CWP repository RPMs over HTTPS with signature checks (preferred, D-1); private build only if integration fails or provenance cannot be approved | F-05, O-04, D-1 |
 | krb5 | A | imap `--with-kerberos` | both | builder list | `krb5-devel` | `imap-setup.sh:43` |
 | ImageMagick | A | imagick | both | `imagick.sh:18` | `ImageMagick-devel` (EPEL) | [R] |
 | aspell | A | pspell | both | `pspell.sh:23` | `aspell-devel` | [R] |
-| Toolchain | A | all | build | partly | `gcc gcc-c++ make autoconf bison re2c pkgconf-pkg-config libtool file tar gzip bzip2 xz` | `history:build-php84-switch.sh:9-18` |
+| Toolchain | A | all | build | partly | `gcc gcc-c++ make autoconf pkgconf-pkg-config tar xz`; **not** `bison re2c libtool automake cmake` (corrected in P03, [dependency-strategy.md §2](dependency-strategy.md#2-toolchain-from-the-release-archive)) | `history:build-php84-switch.sh:9-18`; 8.5.14 archive |
 | Builder utilities | A | builder | build | assumed | `curl coreutils findutils util-linux(flock) rsync` (rsync only if kept) | [A] |
 | imap ext 1.1.2 | E | IMAP | runtime | GitHub fork `SirLouen/pecl-mail-imap@99fd6f14…` | Same pin + sha256; record why the fork is preferred over PECL `imap` 1.0.3 [X] | `imap-setup.sh:15-17` |
 | redis ext | E | Laravel, Mautic | runtime | PECL latest (unpinned) | Pinned 6.3.0 + sha256 (version CWP used for 8.5) | `hooks/el10/8.5/external_modules/redis.sh:10-11` |
@@ -76,20 +77,21 @@ Reference: the production `./configure` line in the task brief and `history:sh/e
 | `--enable-mbstring --enable-intl --with-zip --with-curl --with-iconv --with-gmp --with-tidy --with-xsl --enable-soap --enable-phar --enable-bcmath --enable-calendar --enable-exif --enable-ftp --enable-pcntl --enable-posix --enable-sockets --enable-sysvmsg --enable-sysvsem --enable-sysvshm` | Keep | Feature preservation; `pcntl`/`posix` needed for Laravel workers |
 | `--enable-gd --with-jpeg --with-freetype --with-webp --with-avif --with-xpm --enable-gd-jis-conv` | Keep (`--with-xpm` optional) | AC-10 requires AVIF/JPEG/PNG/WebP; XPM and JIS are legacy but cheap |
 | `--with-pdo-mysql=mysqlnd --with-mysqli --with-mysql-sock=/var/lib/mysql/mysql.sock` | Keep | Socket path must match the server (O-10) |
+| *(new)* `--with-pgsql --with-pdo-pgsql` | **Add, required** (operator decision, P03A) | PostgreSQL for a planned Laravel application; no path, so libpq is found through pkg-config (D-9) |
 | `--with-sodium`, `--with-password-argon2` | Keep | |
 | *(implicit)* `--disable-zts` | Keep default | NTS requirement; assert `PHP_ZTS === 0` |
-| `--enable-shmop`, `--with-ldap`, `--with-pgsql`, `--with-pdo-pgsql`, `--with-pdo-firebird` | Not in milestone | Class F, profile-selectable later |
+| `--enable-shmop`, `--with-ldap`, `--with-pdo-firebird` | Not in milestone | Class F, profile-selectable later |
 
 ## 4. EL9 package requirements
 
-Repository assignment is **[A]** and must be confirmed by observation O-04 before the profile file is frozen.
+Repository assignment is **[A]** and must be confirmed by observation O-04 before the profile file is frozen. The P03 decision is recorded in `profiles/os/el9.sh` and [dependency-strategy.md](dependency-strategy.md); this table is the original proposal with the P03 corrections.
 
 | Package | Expected repository | Purpose |
 | --- | --- | --- |
-| `gcc gcc-c++ make autoconf bison re2c libtool pkgconf-pkg-config` | AppStream / CRB (`re2c` possibly EPEL) | Toolchain |
+| `gcc gcc-c++ make autoconf pkgconf-pkg-config tar xz` | AppStream / BaseOS | Toolchain (P03: `bison re2c libtool` are not needed for a release archive) |
 | `openssl-devel libcurl-devel libxml2-devel sqlite-devel zlib-devel bzip2-devel libzip-devel` | AppStream | Core |
 | `oniguruma-devel libtidy-devel libargon2-devel` | CRB (or EPEL for tidy) | mbstring, tidy, argon2 |
-| `libicu-devel gmp-devel libxslt-devel gettext-devel systemd-devel` | AppStream | intl, gmp, xsl, gettext, fpm-systemd |
+| `libicu-devel gmp-devel libxslt-devel systemd-devel libpq-devel` | AppStream | intl, gmp, xsl, fpm-systemd, pgsql/pdo_pgsql (P03: `gettext-devel` not needed) |
 | `libjpeg-turbo-devel libpng-devel freetype-devel libwebp-devel libXpm-devel` | AppStream / CRB | gd |
 | `libavif-devel libsodium-devel ImageMagick-devel` | EPEL | gd AVIF, sodium, imagick |
 | `uw-imap-devel krb5-devel` | Third-party (Remi build observed) + AppStream | imap |
@@ -116,7 +118,7 @@ Runtime packages: the non-devel counterparts are pulled in as dependencies of th
 | `mcrypt` | Not supported on 8.5 (hook skips it) | `hooks/el9/8.5/external_modules/mcrypt.sh` |
 | `ldap.sh` symlink hack, `firebird.sh` libncurses symlink | Global symlinks into system lib dirs | F-11 |
 | Redis / Memcached server installation in extension hooks | Server lifecycle is not the PHP builder's job | F-15 |
-| Monit **installation** | Builder should integrate with Monit only if present | F-15 |
+| Monit **installation** | Builder never installs Monit; preserves existing monitoring and registers a check only on `--enable-monit` (O-12, architecture §19) | F-15 |
 
 ## 6. Execution order
 
@@ -155,10 +157,11 @@ Ordering constraints with their evidence:
 
 ```mermaid
 flowchart LR
-    subgraph Today
-      PHPa["php / php-fpm<br/>--with-external-pcre"] -->|DT_NEEDED libpcre2-8.so.0| LDa{ld.so search}
-      LDa -->|/usr/local/lib first| BAD[10.47 no JIT]
+    subgraph Today["Today (CWP panel and global PHP, F-20)"]
+      PHPa["php / php-fpm<br/>external PCRE2"] -->|DT_NEEDED libpcre2-8.so.0| LDa{ld.so search}
+      LDa -->|cwp-php-libs.conf: /usr/local first| VEN[vendor 10.45 JIT]
       LDa -->|/usr/lib64| SYS[10.40 system]
+      LDa -.->|production: replaced links| OLD[10.39 / 10.47 generations]
     end
     subgraph Target
       PHPb[php / php-fpm<br/>bundled PCRE2 JIT] -. no direct NEEDED .-> NONE[no libpcre2 DT_NEEDED]
@@ -168,7 +171,7 @@ flowchart LR
 ```
 
 - With bundled PCRE2, PHP no longer has a direct `DT_NEEDED` on `libpcre2-8.so.0`, so the "Unable to start pcre module" failure mode disappears **for ext/pcre** [A].
-- **Transitive dependency remains.** On EL9 `libselinux` links `libpcre2-8`, and `libselinux` is a dependency of `krb5-libs`, which `libcurl`, IMAP and OpenSSL users pull in [A]. A rogue `/usr/local/lib/libpcre2-8.so.0` could therefore still be loaded into the PHP process and into the CWP panel PHP. Test AC-14 must list every resolved library with `ldd` and `LD_DEBUG=libs` and assert none resolves under `/usr/local` [U].
+- **Transitive dependency remains.** On EL9 `libselinux` links `libpcre2-8`, and `libselinux` is a dependency of `krb5-libs`, which `libcurl`, IMAP and OpenSSL users pull in [A]. Because `cwp-php-libs` puts the `/usr/local` library directory on the global linker path (O-24), that transitive `libpcre2-8.so.0` can resolve to the vendor copy inside the new PHP process. This is a legitimate system dependency, not PHP using an external PCRE2 (D-PCRE-01): it is recorded with its provider and canonical path and classified under D-PCRE-05 (an unrelated vendor dependency on a clean CWP host, a host inconsistency where the links were changed), while PHP's own PCRE2 must be proven bundled. AC-14 lists every resolved library with `ldd` and `LD_DEBUG=libs` and reports each one resolved under `/usr/local` with the library that pulls it in [U].
 - **Symbol interposition.** If the bundled PCRE2 exports the same `pcre2_*_8` symbols as the system library, the two copies can interpose in one process [U]. P05 must inspect `nm -D --defined-only php | grep -c pcre2_` and the PHP build's symbol visibility. If symbols are exported, the regression test must load an extension that transitively links system PCRE2 (e.g. via `libselinux`) and exercise `preg_match` with JIT.
 
 ### 7.2 Suitability of `/opt/php-build-deps/`
@@ -186,16 +189,20 @@ flowchart LR
 
 ### 7.3 Build environment hygiene
 
-The builder must run `configure`, `make` and every extension build with a **controlled environment** (`env -i` plus an allow-list: `PATH=/usr/bin:/usr/sbin`, `HOME`, `LANG=C.UTF-8`, `MAKEFLAGS`, and explicitly set `CFLAGS`/`LDFLAGS`), so that values from `/root/.bashrc`, a previous run or CWP scripts cannot leak in (F-06). `/usr/local/bin` must not be on the build `PATH`, so that a stray `pcre2-config` or `pkg-config` there is never picked up [A].
+The builder must run `configure`, `make` and every extension build with a **controlled environment** (`env -i` plus an allow-list: `PATH=/usr/bin:/usr/sbin`, `HOME`, `LANG=C.UTF-8`, `MAKEFLAGS`, and explicitly set `CFLAGS`/`LDFLAGS`), so that values from `/root/.bashrc`, a previous run or CWP scripts cannot leak in (F-06). `/usr/local/bin` must not be on the build `PATH`, so that a stray `pcre2-config` or `pkg-config` there is never picked up [A]. Hygiene of the environment is not isolation: GCC's built-in include order and the linker configuration remain (F-20, O-25); dependency selection is verified in four phases (architecture §5.5, D-PCRE-03, D-PCRE-04).
 
 ## 8. Unresolved dependency questions
 
 | ID | Question | Resolution path |
 | --- | --- | --- |
-| D-1 | Which repository provides `uw-imap-devel` on a fresh CWP Pro EL9 server, and is it GPG-signed? | O-04 |
+| D-1 | Which repository provides `uw-imap-devel` on a fresh CWP Pro EL9 server, and is it GPG-signed? | **Partly answered (V1):** the CWP repository over HTTPS, signed (key ID `FD087BA9`, signatures verified); preferred candidate. Open: independent fingerprint confirmation, compilation, linkage, IMAP function ([dependency-strategy.md §3.2](dependency-strategy.md#32-imap-and-c-client-d-1)) |
 | D-2 | Does PECL memcache 8.2 build and pass functional tests on PHP 8.5.14? | Integration build, roadmap P08 (F-12) |
 | D-3 | Why the `SirLouen/pecl-mail-imap` fork instead of PECL `imap` 1.0.3? | Operator decision; record rationale (Q-02) |
 | D-4 | Does PHP's bundled PCRE2 export interposable symbols? | P05 static inspection of the built binary |
-| D-5 | Is `/usr/local/lib` in the linker search path on the 03 snapshot or only on production? | O-03 |
+| D-5 | Is `/usr/local/lib` in the linker search path on the 03 snapshot or only on production? | **Answered (O-03):** yes, on the fresh CWP install (`cwp-php-libs.conf`); per-binary resolution is D-10 |
+| D-10 | Which library does each PHP binary and extension actually load, directly and transitively, with the CWP linker path in place? | P06 stage tests, P11A live verify; AC-14 |
 | D-6 | Exact `configure --help` acceptance of every kept option for 8.5.14 | P05, offline |
-| D-7 | Is the CRB/EPEL `libavif` version the one pkg-config reports on production servers? | O-05 |
+| D-7 | Is the CRB/EPEL `libavif` version the one pkg-config reports on production servers? | **Answered (O-05, F-21):** no. On a production server the RPM-owned header, pkg-config and CMake files were overwritten with an older release and the development symlink points at an older ABI; build inputs are verified with `rpm -V` and the four phases (AC-66) |
+| D-8 | Does `--with-fpm-systemd` produce the expected unit with `Type=notify`? | P05 |
+| D-9 | Does configure find libpq through pkg-config, and not through its `pg_config` fallback that searches `/usr/local`? | P05 `config.log`; AC-39; O-19 |
+| D-11 | Which build isolation mechanism controls headers, pkg-config providers, configure detection, link and runtime resolution (D-PCRE-03)? | P05 evaluation: controlled build root, verified compiler search paths, isolated EL9 build environment, provider allowlists; a mandatory container needs a separate decision; an isolated EL9 build root such as Mock is a further alternative; no isolation technology is mandatory yet |

@@ -1,0 +1,18 @@
+# Synthetic, scenario I: every phase agrees, the program runs, but the
+# loaded PCRE2 reports no JIT support. JIT is required: violation.
+dependency=libpcre2-8
+expected.includedir=/usr/include
+expected.libdir=/usr/lib64
+expected.version=B
+expected.jit=1
+metadata.version=B
+header.path=/usr/include/pcre2.h
+header.version=B
+link.path=/usr/lib64/libpcre2-8.so.0.11.0
+link.version=B
+runtime.path=/usr/lib64/libpcre2-8.so.0.11.0
+runtime.version=B
+runtime.jit=0
+build=succeeded
+run=succeeded
+verdict=violation

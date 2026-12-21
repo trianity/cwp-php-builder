@@ -1,0 +1,25 @@
+# Synthetic, modelled on O-05 and F-21: the installed RPM is version B, but
+# its RPM-owned header, pkg-config and CMake metadata are version A, and the
+# development symlink points at an older ABI (15) while the RPM expects 16.
+# The ABI 16 runtime library the RPM installed is still intact. Building
+# against these inputs would succeed: violation.
+dependency=libavif
+expected.provider=libavif-devel
+expected.includedir=/usr/include/avif
+expected.libdir=/usr/lib64
+rpm.version=B
+metadata.version=A
+metadata.pcfile=/usr/lib64/pkgconfig/libavif.pc
+metadata.pcfile.rpm.verify=modified
+header.path=/usr/include/avif/avif.h
+header.version=A
+header.rpm.verify=modified
+link.devsymlink=/usr/lib64/libavif.so
+link.devsymlink.abi=15
+link.devsymlink.expected.abi=16
+link.devsymlink.rpm.verify=modified
+runtime.path=/usr/lib64/libavif.so.16.1.1
+runtime.abi=16
+runtime.rpm.verify=clean
+build=succeeded
+verdict=violation

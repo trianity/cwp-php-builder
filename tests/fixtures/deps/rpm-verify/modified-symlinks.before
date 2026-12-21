@@ -1,0 +1,5 @@
+# policy-file-allow: CPB011 reproduces rpm -V output for files in the /usr/local library directory
+# Synthetic, scenario J: rpm -V cwp-php-libs with three changed symlink targets, identical before and after a run (pre-existing, not caused by it).
+....L....    /usr/local/lib/libpcre2-8.so
+....L....    /usr/local/lib/libpcre2-posix.so
+....L....    /usr/local/lib/libpcre2-posix.so.3

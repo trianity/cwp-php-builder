@@ -76,6 +76,27 @@ The checker classifies the canonical path, not the spelling it was given. Each p
 - No test may need root, network access (except `fetch-tools.sh` itself), a CWP server or production data. VPS tests belong to [docs/testing/el9-integration.md](docs/testing/el9-integration.md) and are run by the operator.
 - Never put real host names, addresses, tokens or credentials in fixtures; use `example.org` and `example.invalid`.
 
+## Profiles and the build plan
+
+`./build.sh plan 8.5.14` resolves the profiles in `profiles/` and prints the build plan. It needs no root and no network and writes nothing. Exit codes: `0` success, `1` usage, `7` version or target not resolvable, `8` invalid profile data.
+
+- The profile contract is [docs/architecture/profiles.md](docs/architecture/profiles.md). Profiles are data: the parser rejects anything but literal assignments, so do not add logic to them.
+- `profiles/requirements/<os>-<minor>.sh` is the operator's requirements contract for a supported target. The OS and PHP profiles must satisfy it. Do not remove or weaken a capability there without a recorded operator decision, and do not edit it to make a profile change pass.
+- Record operator observations as evidence (`OS_OBSERVED_*`, `repo-basis` `observed`, items with status `confirmed`), never as versions, releases, PIDs or numeric IDs in the profiles.
+- Dependency decisions and their evidence are in [docs/architecture/dependency-strategy.md](docs/architecture/dependency-strategy.md). Mark each package's repository and need basis honestly (`observed` only for an operator observation; `upstream` only for something verified in the release archive).
+- A new release goes into `profiles/php/<minor>.versions` only with the digest published by php.net, checked against the downloaded archive, with its provenance written as a comment. Never invent or guess a digest.
+- Tests for the generic rules use the fixture tree `tests/fixtures/profiles/basic` (`resolve.bats`, `plan.bats`). Tests for the real profiles are in `profiles-el9.bats`.
+- `--profile-dir` is for tests only. It needs `CPB_TEST_ALLOW_PROFILE_DIR=1` and is refused for root.
+
+The reviewed plan is the golden file `tests/fixtures/plan/el9-8.5.14.txt`. After an intended change of the profiles or of the plan layout, regenerate it and review every changed line before committing it:
+
+```bash
+./build.sh plan 8.5.14 > tests/fixtures/plan/el9-8.5.14.txt
+git diff tests/fixtures/plan/el9-8.5.14.txt
+```
+
+Never regenerate it to make a failing test pass without understanding the difference. The golden test is backed by targeted assertions, so a regenerated file alone does not hide a regression.
+
 ## Updating a pinned tool
 
 1. Edit the line in `tests/tools/tools.lock`: version, URL and pin. For release assets use the sha256 digest published on the GitHub release; for Git tools use the commit the tag resolves to.
