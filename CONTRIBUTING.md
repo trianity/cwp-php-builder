@@ -81,6 +81,8 @@ The checker classifies the canonical path, not the spelling it was given. Each p
 `./build.sh plan 8.5.14` resolves the profiles in `profiles/` and prints the build plan. It needs no root and no network and writes nothing. Exit codes: `0` success, `1` usage, `7` version or target not resolvable, `8` invalid profile data.
 
 - The profile contract is [docs/architecture/profiles.md](docs/architecture/profiles.md). Profiles are data: the parser rejects anything but literal assignments, so do not add logic to them.
+- `profiles/requirements/<os>-<minor>.sh` is the operator's requirements contract for a supported target. The OS and PHP profiles must satisfy it. Do not remove or weaken a capability there without a recorded operator decision, and do not edit it to make a profile change pass.
+- Record operator observations as evidence (`OS_OBSERVED_*`, `repo-basis` `observed`, items with status `confirmed`), never as versions, releases, PIDs or numeric IDs in the profiles.
 - Dependency decisions and their evidence are in [docs/architecture/dependency-strategy.md](docs/architecture/dependency-strategy.md). Mark each package's repository and need basis honestly (`observed` only for an operator observation; `upstream` only for something verified in the release archive).
 - A new release goes into `profiles/php/<minor>.versions` only with the digest published by php.net, checked against the downloaded archive, with its provenance written as a comment. Never invent or guess a digest.
 - Tests for the generic rules use the fixture tree `tests/fixtures/profiles/basic` (`resolve.bats`, `plan.bats`). Tests for the real profiles are in `profiles-el9.bats`.
