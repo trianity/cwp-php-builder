@@ -28,8 +28,8 @@ The builder must not modify CWP application code under `/usr/local/cwpsrv/` or `
 | `…/usr/var/log/`, `…/usr/var/run/` | FPM default `error_log` and `pid` locations when `php-fpm.conf` has no `[global]` | none | [A] created by `make install`; verify in P05 |
 | `/usr/lib/systemd/system/php-fpm85.service` | Unit generated from `sapi/fpm/php-fpm.service` with `${prefix}` substitution | Repo `:176-178`, CWP-gen `:127-129` | Established |
 | `/usr/local/apache/conf.d/php-fpm.conf` | Loads `mod_proxy_fcgi` if not loaded; created only if absent | Repo `:184-190`, CWP-gen `:133-139` | Established; shared by all FPM versions |
-| `/etc/monit.d/php-fpm85` | Monit check. CWP copies a template from `/usr/local/cwpsrv/htdocs/resources/conf/monit.d/php-fpm85` **only if `/etc/monit.d` exists**; the repo builder writes its own file and installs Monit | Repo `:207-258`, CWP-gen `:155-160` | Conflict; template existence [U] (O-12) |
-| `/etc/csf/csf.pignore` | `exe:/opt/alt/php-fpm85/usr/sbin/php-fpm` (CWP) plus `exe:…/usr/bin/php` (repo) | Repo `:264-291`, CWP-gen `:150-152` | Established |
+| `/etc/monit.d/php-fpm85` | Monit check. CWP copies a template from its panel resources **only if `/etc/monit.d` exists**; the repo builder writes its own file and installs Monit. V1 (O-12): the template exists, Monit is optional, and on the test server it runs with no application check | Repo `:207-258`, CWP-gen `:155-160` | Answered. Existing files are operator-owned; the builder registers a check only on `--enable-monit` (architecture §19) |
+| `/etc/csf/csf.pignore` | `exe:/opt/alt/php-fpm85/usr/sbin/php-fpm` (CWP) plus `exe:…/usr/bin/php` (repo). V1 (O-21): a fresh server lists the panel php-fpm twice and no application entry | Repo `:264-291`, CWP-gen `:150-152` | Answered. Preserved by default; target entry only on `--enable-csf-pignore`, never a generic PHP CLI (architecture §20) |
 | `/usr/local/apache/logs/phpmail.log` | `mail.log` target in `php.ini` | Repo `:156`, CWP-gen `:84` | Established; ownership and writability by pool users [U] |
 | `/var/lib/mysql/mysql.sock` | Default MySQL socket compiled in | `8.5.ini` `[mysql-sock]` | Established; existence [U] (O-10) |
 
@@ -68,8 +68,8 @@ The new builder renders the CWP-gen variant from a template and never overwrites
 | CWP configuration regeneration | CWP rewrites user pools and vhosts on account/domain changes. It may also rewrite `php-fpm.d` files it owns | [U]; the builder must treat `users/` as CWP-owned |
 | CWP nightly updates | Can overwrite files in `/usr/local/cwpsrv/htdocs/resources/conf/el9/php-fpm_selector/` (README; evidence: `php85.sh` changed between runs, F-01) | The builder must not read from that tree at all |
 | CWP service management | Uses `systemctl` on `php-fpm85` | [A]; AC-22 |
-| Monit | CWP copies a template if `/etc/monit.d` exists; the repo builder installs Monit itself | Builder writes `/etc/monit.d/php-fpm85` **only if Monit is installed**, never installs Monit, and runs `monit -t` before `monit reload` |
-| CSF/LFD | `csf.pignore` stops LFD process-tracking alerts for PHP binaries | Append idempotently; run `csf -r` **only when the file changed**; never touch `csf.conf`, `csf.allow`, SSH settings |
+| Monit | CWP copies a template if `/etc/monit.d` exists; the repo builder installs Monit itself; a CWP cron reportedly rewrites unmarked checks (O-12, unverified) | Preserve by default: never install, enable, start or reload Monit without a change; suspend only a monitored target check and restore its recorded state; register only with `--enable-monit` after `monit -t` (architecture §19) |
+| CSF/LFD | `csf.pignore` stops LFD process-tracking alerts for PHP binaries | Preserve operator entries and duplicates; add the target's executable only with explicit approval, once; run `csf -r` **only when the file changed**; never touch `csf.conf`, `csf.allow`, SSH settings (architecture §20) |
 | Logs | FPM master log `…/usr/var/log/php-fpm.log` [A]; per-pool logs per CWP template [U]; `phpmail.log` | Verify after install |
 | SELinux | CWP servers normally run with SELinux disabled [A] | O-15 |
 
@@ -115,6 +115,9 @@ Priority: **P1** blocks Prompt 02/03 design, **P2** needed before the first VPS 
 | O-20 | Panel PHP version read from the binary: 8.3 series under the legacy `php71` prefix; external PCRE2 with JIT |
 | O-18 | Test server only: one XFS root filesystem shared by all build locations, no `noexec`, quotas enabled; not universal (strategy §11) |
 | O-19 | `libpq` installed, matching the AppStream `libpq-devel`; no PostgreSQL server, no PGDG packages |
+| O-12 | Monit 6 optional, installed and running with no application check (`monit summary`: System only); CWP's php-fpm85 template exists as a reference (architecture §19) |
+| O-21 | `csf.pignore` lists the panel php-fpm executable twice, no application PHP-FPM entry (architecture §20). Reported under the label O-10; recorded as O-21 because O-10 is the MySQL socket question |
+| O-22 | Fresh CWP before any PHP selector run: `/opt/alt` absent; panel PHP, CWP configuration, global `php.ini`, `php.d` and `php.d.prebuild` present; no global PHP binary; `mbstring.ini` only in `php.d.prebuild` (architecture §21, §22). Reported under the label O-05; recorded as O-22 because O-05 is the production `rpm -V libavif` check |
 
 | ID | Pri | Where | Question | Why it matters | Command (read-only) | Expected output | Effect on architecture |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -124,7 +127,7 @@ Priority: **P1** blocks Prompt 02/03 design, **P2** needed before the first VPS 
 | O-02 | P1 | snapshot 03; production server | Does generated CWP build state exist on a fresh install, and what format is `php85_pre.conf` on production? | F-02, F-03 | Snapshot: `ls -la /usr/local/cwp/.conf/php-fpm_conf/ 2>&1`. Production: `cat -A /usr/local/cwp/.conf/php-fpm_conf/php85_pre.conf` | Snapshot: missing or empty. Production: one line, `sh …;` separated, `$` only at the end | Confirms F-02 and that the builder needs no CWP-generated input |
 | O-07 | P1 | snapshot 03 | Which PHP does the CWP panel use and how is it linked? | The panel must stay operational; it is the second victim of a global PCRE2/OpenSSL change | `systemctl list-units --type=service --all \| grep -iE 'php\|cwp'` then `ldd /usr/local/cwp/php71/bin/php \| grep -E 'pcre\|ssl\|crypto'` | `cwpsrv`, `cwp-phpfpm` (names [U]); panel PHP linked against system or `/usr/local/cwp` libraries | Defines AC-20 health check and the libraries that must not change |
 | O-06 | P2 | snapshot 03 | Do `cwpsvc` user and group exist? | `[cwpsvc]` pool fails to start otherwise | `getent passwd cwpsvc; getent group cwpsvc` | One line each | Preflight check vs. hard failure |
-| O-12 | P2 | snapshot 03 | Does CWP ship a Monit template for php-fpm85, and is Monit installed? | Monit contract conflict | `ls -l /usr/local/cwpsrv/htdocs/resources/conf/monit.d/ 2>&1 \| grep -i php; rpm -q monit` | Template list; Monit installed or not | Use CWP template content as reference vs. own template |
+| O-12 | P2 | snapshot 03 | Does CWP ship a Monit template for php-fpm85, and is Monit installed? | Monit contract conflict | `ls -l /usr/local/cwpsrv/htdocs/resources/conf/monit.d/ 2>&1 \| grep -i php; rpm -q monit` | Template list; Monit installed or not | **Answered in V1** (above): the template is a reference; preservation by default, `--enable-monit` to register |
 | O-18 | P2 | snapshot 03 | Is `/tmp` or `/var/tmp` mounted `noexec`, and how much space is free? | `configure` and `phpize` execute scripts in the workspace; disk for sources, build and backups | `findmnt -no TARGET,OPTIONS /tmp /var/tmp; df -h / /opt /usr/local /var` | Mount options; free space ≥ 5 GB | Workspace location (`/var/lib/cwp-php-builder/work`) and preflight thresholds |
 | O-08 | P2 | production server | What does a working php-fpm85 tree look like (owners, modes, extra files)? | Exact layout and permissions to reproduce, and any CWP-written registration files | `find /opt/alt/php-fpm85/usr/etc /opt/alt/php-fpm85/usr/var /opt/alt/php-fpm85/usr/php -maxdepth 2 -printf '%M %u:%g %p\n'` | Pools under `users/`, sockets owned by users, `php.d/*.ini` | Template for render phase; backup scope |
 | O-09 | P2 | production server | What does a CWP-written user pool contain? | Socket naming, user, includes that the builder must keep working | `sed -n '1,40p' "$(ls /opt/alt/php-fpm85/usr/etc/php-fpm.d/users/*.conf \| head -1)"` (redact names) | `[user]` pool, `listen = …/var/sockets/<user>.sock` [A] | Confirms socket path contract and preserved directories |
@@ -137,8 +140,8 @@ Priority: **P1** blocks Prompt 02/03 design, **P2** needed before the first VPS 
 | O-19 | P2 | snapshot 03, then target servers | Which repository provides the PostgreSQL client library, in which version, and is another PostgreSQL client or repository present? **V1 answered the first two**: `libpq` and `libpq-devel` 13 from `appstream`, with `pg_config`, `libpq-fe.h`, `libpq.so` and `libpq.pc`. Open: other clients or repositories on target servers | `pgsql`/`pdo_pgsql` are required (P03A); PHP 8.5.14 needs `libpq >= 10` found through pkg-config | `rpm -q libpq libpq-devel postgresql; dnf -C -q repoquery --qf '%{name}-%{evr} %{repoid}' libpq libpq-devel; dnf -C -q repolist` | `libpq-devel` available from `appstream`, version ≥ 10; no PostgreSQL repository besides the distribution | Confirms the assumed repository of `libpq-devel`; a different provider needs an operator decision (D-9) |
 | O-16 | P3 | production server | What does the production unit look like? | Type, PIDFile, command line used by Monit | `systemctl cat php-fpm85` | Upstream template with prefix substituted | Template for unit rendering |
 
-**Next command** (snapshot `03-cwppro-clean-firewall`, read-only): **O-12**, whether CWP ships a Monit template for php-fpm85 and whether Monit is installed:
+**Next command** (snapshot `03-cwppro-clean-firewall`, read-only): **O-10**, whether the MySQL socket compiled into `mysqli` and `pdo_mysql` exists:
 
 ```bash
-ls -l /usr/local/cwpsrv/htdocs/resources/conf/monit.d/ 2>&1 | grep -i php; rpm -q monit
+ls -l /var/lib/mysql/mysql.sock
 ```

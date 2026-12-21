@@ -13,7 +13,7 @@ Goals:
 5. Re-running with the same inputs is a verified no-op.
 6. EL10 and PHP 8.6 are added by adding profile files, not by changing core logic.
 
-Non-goals: managing Redis/Memcached servers, installing Monit, changing CWP application code, supporting OS/PHP combinations that have no tested profile, replacing the CWP panel PHP.
+Non-goals: installing, configuring or managing Redis, Valkey or Memcached servers (the PHP extensions are built, the servers are independent; section 22), installing, enabling or starting Monit, registering monitoring or firewall exclusions without an explicit opt-in (sections 19 and 20), consuming CWP's precompiled PHP artifacts, changing CWP application code, supporting OS/PHP combinations that have no tested profile, replacing the CWP panel PHP.
 
 ## 2. Command-line interface
 
@@ -41,6 +41,9 @@ Options
   --force            Rebuild even if the live manifest matches
   --keep-work        Keep the workspace after success
   --debug            Enable xtrace into the log file only
+  --enable-monit     activate: register Monit monitoring for the target service (proposed, P11C; section 19)
+  --enable-csf-pignore
+                     activate: add the target's exact executables to csf.pignore (proposed, P11C; section 20)
 
 ./build.sh 8.5.14   ≡   ./build.sh install 8.5.14
 ```
@@ -295,6 +298,8 @@ Approved by the operator in Prompt 03A. Design only; implemented in P10 (build s
 
 Rollback after step 15 (R1–R5): stop the new service if running; rename `usr` to `usr.failed-<operation-id>` and `usr.prev-<operation-id>` back to `usr`; restore backed-up shared files and permissions; start the service and verify pools, sockets, FastCGI and CLI; restore the applications and monitoring that were active before. Success gives exit 4; a failure in R1–R4 gives exit 5; a failure in R5 alone gives exit 9.
 
+A **first installation** (section 21) has no previous tree, service, socket or rollback directory, and needs none. Its journal records every resource the activation creates (directories, the candidate rename, the unit file, the service enablement, monitoring or firewall entries made on opt-in). Its rollback removes exactly those resources in reverse order, restores the original absence of the target, and preserves every file that existed before the run.
+
 ## 12. Application process coordination
 
 Long-running PHP workers keep the old binary and its extensions loaded, and scheduled jobs can start during the swap. Coordination is limited to the processes that use the **target** PHP installation, and only to integrations the operator has configured.
@@ -312,7 +317,7 @@ Long-running PHP workers keep the old binary and its extensions loaded, and sche
 | Symfony Messenger | supervisor or systemd entries | as above, with `messenger:stop-workers` where configured | as above | as above |
 | Mautic consumers | supervisor, systemd or cron entries | as above | as above | as above |
 | Cron-launched PHP processes | configured cron entries that call the target PHP | per-entry guard file checked by a configured wrapper; the cron daemon is never stopped | wait for running instances, bounded | remove the guard |
-| Monit | `/etc/monit.d/php-fpm85` and configured checks, only if Monit is installed | `monit unmonitor` for the affected checks | — | `monit monitor` for checks that were monitored |
+| Monit | the check whose process matches the target's FPM configuration path, found in the active Monit configuration (section 19); only if Monit is installed, running and monitoring it | `monit unmonitor <check>` for that check only, confirmed with `monit status` before the stop | — | the recorded state: `monit monitor <check>` only for a check that was monitored |
 
 ### 12.2 Rules
 
@@ -430,3 +435,68 @@ Changes are classified as harmless (for example new PIDs after an unrelated rest
 ## 18. Service account
 
 `cwpsvc` (O-06, confirmed on the test server) and any other required account or group are resolved through NSS (`getent`) at run time. Numeric UIDs and GIDs are never hard-coded, and the UID is never assumed to equal the GID. Ownership is validated against the resolved identities. The builder never creates or modifies CWP-managed accounts and preserves their properties; if a required account is missing or incompatible, `check` fails with a diagnostic.
+
+## 19. Monit
+
+Evidence (V1, confirmed, O-12): Monit is optional; on the test server the operator installed and started it with no application check configured (`monit summary` lists only the System entry). This is a supported deployment state. CWP ships a php-fpm85 template in its panel resources: it matches the master process by the FPM configuration path, starts and stops through `systemctl`, checks the `cwpsvc` socket, has a CPU threshold, runs AI-Robot after one restart within two cycles and times out after four restarts within forty cycles. Its marker comment `# cwp-monit-fast-v1:` says that a nightly CWP cron updates existing `/etc/monit.d` files lacking the marker; that behaviour is operator-reported and not yet verified.
+
+**States.** The builder distinguishes *installed* (the package), *active* (the daemon runs), *configured* (an active configuration file contains a check for the target) and *monitored* (`monit status` reports that check as monitored). None is inferred from another: package presence or a running daemon says nothing about monitoring, and a vendor template is not active configuration.
+
+**Default: preserve.** Without an opt-in, activation:
+
+- never installs, enables, starts, reloads or reconfigures Monit, and never registers PHP-FPM monitoring;
+- leaves an intentionally unmonitored service unmonitored;
+- for a target check that is monitored: records the state in the journal, runs `monit unmonitor` for that check only, confirms with `monit status` that it is no longer monitored before the FPM stop, and afterwards restores exactly the recorded state; every other check stays operational;
+- reloads Monit only when a configuration file actually changed, and only after `monit -t` passed.
+
+**Ownership.** Existing active configuration is operator-owned unless a builder manifest records the file with its hash. Vendor templates are references, never copied verbatim and never treated as active. The builder never overwrites an operator-customized file, never writes or fabricates a CWP migration marker, and detects concurrent changes by hash between discovery and restore (a change aborts the Monit step with a report, exit 9 after PHP is verified).
+
+**Opt-in registration (proposal, P11C).** `activate <build-id> --enable-monit` registers a builder-owned check for a new installation: rendered from the builder's own template, matched by configuration path, with no hard-coded panel prefix, validated with `monit -t` before the single reload, recorded in the manifest, removed by rollback. An existing check for the target is never replaced; the run reports it and leaves it.
+
+**AI-Robot and stale commands.** Monit or systemd `OnFailure` may start recovery actions during activation. The activation checks for running AI-Robot units before the stop and after the start, and reports an intervention during the window as an anomaly; it does not suppress it. Recovery commands in an existing check that point at a missing executable (for example a removed legacy panel prefix) are diagnosed and reported, never rewritten.
+
+**Interruption.** The suspended-monitoring state is in the journal, so `recover` restores it after a crash (section 13).
+
+## 20. CSF process ignore list
+
+Evidence (V1, confirmed, O-21): `csf.pignore` on the test server lists the panel php-fpm executable twice (two `exe:` lines for the same CWP panel path) and no application PHP-FPM entry.
+
+- Existing entries are operator-managed and preserved, including duplicates. Duplicates are detected and reported; pre-existing duplicates are never deleted automatically, and the builder never adds one.
+- The panel prefix is discovered (section 15), never hard-coded.
+- By default the builder adds nothing: a new exclusion weakens process monitoring and needs explicit operator approval (`--enable-csf-pignore`, proposed for P11C). It then adds only the target's exact FPM executable, never a generic PHP CLI binary or a pattern.
+- An entry the builder adds is recorded in the manifest and journal and removed by rollback; operator entries are never touched.
+- CSF and LFD are reloaded only when the file actually changed. P03 makes no change to a live CSF configuration.
+
+## 21. Target installation state and first installation
+
+Evidence (V1, confirmed, O-22): on a fresh CWP installation before any PHP selector run, `/opt/alt` does not exist; the panel PHP tree, the CWP configuration directory and the global PHP configuration directories (`php.ini`, `php.d`, `php.d.prebuild`) exist, while no global PHP binary does. Configuration can exist without a runtime, so directory existence never establishes installation state.
+
+`check` (P04) classifies the target from evidence: the binaries and their `-v` output, the service unit and its state, sockets, the builder manifest, and package ownership:
+
+| State | Evidence |
+| --- | --- |
+| `FRESH_INSTALL` | no target tree, no unit, no builder manifest |
+| `CONFIG_ONLY` | configuration files exist without a runnable runtime or unit |
+| `EXISTING_CWP_BUILD` | a runnable installation with the CWP selector's build traces and no builder manifest |
+| `EXISTING_CUSTOM_BUILD` | a runnable installation with neither CWP traces nor a builder manifest |
+| `EXISTING_MANAGED_BUILD` | a runnable installation whose files match a valid builder manifest |
+| `PARTIAL_INSTALL` | a journal or traces of an interrupted installation (for example a candidate without a live tree) |
+| `INCONSISTENT` | contradictory evidence: a manifest that does not match, a unit without binaries, a binary of another version |
+
+- Ownership is never inferred from a path. Builder ownership needs a valid manifest whose hashes match.
+- `PARTIAL_INSTALL` leads to `recover`; `INCONSISTENT` stops with exit 10 and a report.
+- A missing target path is evaluated at its nearest existing parent: filesystem identity, ownership, permissions, symlink safety (no symlink component that a non-root user can change), and SELinux requirements.
+- Plan generation and `check` create nothing. Directories are created only by an authorized installation phase, recorded in the journal.
+- A first installation needs no previous runtime, service, socket or rollback directory; its rollback is described in section 11.
+- Unrelated configuration and the panel installation are preserved in every state.
+
+## 22. Inherited configuration and vendor builds
+
+Operator-reported vendor behaviour (from a CWP newsletter, not verified): CWP installs PHP either from precompiled builds on its CDN or by local compilation when extra features such as Redis are selected, and selecting Redis may also install and configure a Redis server. Verified (O-22): `php.d.prebuild` holds `imagick.ini`, `mbstring.ini` and `sodium.ini`; the global `php.d` holds `imagick.ini` and `sodium.ini` but no `mbstring.ini`.
+
+- The builder supports existing vendor-precompiled and locally compiled installations, and requires neither. It never downloads or consumes CWP's precompiled artifacts.
+- Installation origin is never inferred from INI files. Prebuild configuration directories are never copied blindly.
+- Extensions are classified as built-in or dynamically loaded from the binary's own module list. An INI that loads a built-in extension, or loads one extension twice, is a duplicate-loading defect; an inherited extension binary built for another PHP API, thread-safety mode or ABI is rejected.
+- Operator-owned configuration is preserved (section 5.4).
+- CLI and FPM module inventories are verified independently, and any PHP startup warning (for example "Module already loaded" or "Unable to load dynamic library") fails validation.
+- **Redis.** The phpredis extension is mandatory (requirements contract). A Redis or Valkey server is independent of the PHP build: it is never installed or configured as a side effect of compiling PHP; local and remote backends are supported; existing Redis and Valkey installations and CWP Rspamd's dedicated Redis instance are preserved and never used by tests.

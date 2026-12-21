@@ -92,6 +92,8 @@ A private c-client build is considered only if integration fails or the provenan
 
 PHP Redis support is required (operator decision). The PHP side is the phpredis extension: `redis`, `redis.so`, class `Redis`. It works with a Redis server on EL9 and a Valkey server on future EL10 profiles; the server is not a dependency of the builder. The disposable backend that the integration harness starts is profile data (`OS_TEST_BACKENDS`: `redis`/`redis-server` on EL9), so an EL10 profile names `valkey`/`valkey-server` without code changes, and the harness never assumes the executable is `redis-server`. The builder never installs, replaces, enables, restarts or reconfigures a Redis or Valkey service, and tests never touch production data. EL9 with PHP 8.5 remains the only supported combination.
 
+The server is independent of the PHP build in both directions: compiling PHP never installs or configures a database server, even though CWP's own selector may install a Redis server when Redis is selected (operator-reported, architecture §22). Local and remote Redis-compatible backends are supported, existing Redis and Valkey installations are preserved, and CWP Rspamd's dedicated Redis instance is never used.
+
 ### 3.4 Package state on a host (O-01, for P04)
 
 The OS profile always declares the complete dependency set, whatever a particular baseline has installed. The `check` command (P04) resolves the state of each selected package on the host, without assuming that the CWP PHP selector ever ran:
@@ -174,12 +176,11 @@ O-18 (confirmed, test server only): an XFS root filesystem of about 44 GB with a
 
 ## 9. Outstanding observations
 
-Answered in V1 and recorded as confirmed evidence: O-01, O-03, O-04, O-06, O-07, O-18, O-19, O-20. Still requested one at a time on the disposable EL9 test server (read-only commands in [cwp-compatibility.md §6](cwp-compatibility.md#6-missing-observations)):
+Answered in V1 and recorded as confirmed evidence: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21 (CSF baseline), O-22 (fresh filesystem baseline and inherited INI files). Still requested one at a time on the disposable EL9 test server (read-only commands in [cwp-compatibility.md §6](cwp-compatibility.md#6-missing-observations)):
 
-1. **O-12**: CWP Monit template and whether Monit is installed.
-2. **O-10**: compiled-in MySQL socket.
-3. **O-15**: SELinux mode (relevant for §11 and the swap).
-4. **O-05** on a production server.
+1. **O-10**: compiled-in MySQL socket.
+2. **O-15**: SELinux mode (relevant for §11 and the swap).
+3. **O-05** on a production server (`rpm -V libavif`).
 
 Also outstanding outside the observation list: the independent fingerprint confirmation for D-1 (§3.2).
 

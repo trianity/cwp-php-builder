@@ -39,7 +39,7 @@ flowchart TD
 
 | Scenario | Start | Steps | Criteria |
 | --- | --- | --- | --- |
-| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions. Answered in V1: O-01, O-03, O-04, O-06, O-07, O-18, O-19, O-20. Outstanding: O-12, O-10, O-15 | input to P03 |
+| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions. Answered in V1: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21, O-22. Outstanding: O-10, O-15 | input to P03 |
 | T1 Clean install | fresh 03 | baseline → `./build.sh check 8.5.14` → `./build.sh install 8.5.14` → after-capture → functional tests → CWP UI checklist | AC-01…AC-25, AC-27…AC-29, AC-35, AC-36 |
 | T2 Repeat | after T1 | `./build.sh install 8.5.14` again → after-capture | AC-30 |
 | T3 Takeover | fresh 03 + CWP selector build of php-fpm85 via the CWP UI (the old "step 1") | create a test account on 8.5, record pools, then run the builder | AC-26, AC-14 (shows what the legacy build changed vs. what the builder changes) |
@@ -130,11 +130,58 @@ L3 fixtures first; the VPS variants run on disposable restores only.
 | CWP update during activation | disposable VPS: start the CWP updater at a test pause point | activation stops before the swap with exit 10, or completes with the panel untouched; never restores stale panel files |
 | PID change only | fixture: panel restarted, nothing else changed | harmless |
 
+### 5.3 Monit (AC-36, P11B and P11C)
+
+L3 fixtures with fake `monit`, `systemctl` and configuration trees; the V1 baseline also runs on a disposable restore of snapshot 03. Monit is never installed by the harness.
+
+| Scenario | Setup | Expected |
+| --- | --- | --- |
+| **V1 baseline** (O-12) | Monit installed and running; `monit summary` lists exactly one System entry; no application check | nothing registered, no Monit file changed, no reload; summary identical before and after |
+| Monit absent | no package, no daemon | no Monit step; Monit still absent afterwards |
+| Installed but stopped | package present, daemon inactive | daemon not started; no check registered; reported |
+| Running, target unmonitored | a target check exists but is unmonitored | stays unmonitored; not touched |
+| Target actively monitored | a monitored target check | only that check unmonitored, confirmed before the FPM stop; restored afterwards; other checks stay monitored |
+| Suspension failure | `monit unmonitor` fails or `monit status` still reports monitored | activation aborts before the stop; everything resumed; exit 4 |
+| Restoration failure | `monit monitor` fails after a successful swap | PHP stays verified; exit 9 with the exact command to run |
+| Concurrent vendor template change | the CWP template or an active file changes between discovery and restore | change detected by hash; nothing overwritten; reported |
+| Customized operator configuration | an operator-edited target check | byte-identical afterwards, also with `--enable-monit` (reported, not replaced) |
+| Interrupted activation with monitoring suspended | crash after `unmonitor` | `recover` restores the recorded monitoring state from the journal |
+| AI-Robot intervention during activation | a fake AI-Robot unit starts during the window | reported as an anomaly; not suppressed; activation verifies the final state |
+| Stale recovery command | a check's start program points at a missing legacy panel prefix | diagnosed and reported; never rewritten |
+| `--enable-monit` on a new installation | Monit running, no target check | one builder-owned check, `monit -t` passes before one reload; rollback removes it |
+
+### 5.4 CSF process ignore list (AC-29, P11C)
+
+| Scenario | Setup | Expected |
+| --- | --- | --- |
+| **V1 baseline** (O-21) | the panel php-fpm executable listed twice, no application entry | file byte-identical; duplicate reported, not removed; no CSF or LFD reload |
+| Opt-in on a clean file | `--enable-csf-pignore` | the target's FPM executable added once; one reload |
+| Opt-in repeated | second run with the entry present | no change, no reload |
+| Rollback after opt-in | failure injected after the edit | only the builder's entry removed; operator entries and duplicates kept |
+
+### 5.5 Target installation state and migration (AC-57, AC-58, AC-59)
+
+Independent L3 fixture trees, one per state; VPS variants on disposable clones.
+
+| Scenario | Setup | Expected |
+| --- | --- | --- |
+| **V1 fresh baseline** (O-22) | `/opt/alt` absent; panel PHP, CWP configuration and global `php.ini`, `php.d`, `php.d.prebuild` present; no global PHP binary | `FRESH_INSTALL`; first installation succeeds; pre-existing files byte-identical |
+| Configuration only | target configuration files without binaries or unit | `CONFIG_ONLY`; configuration preserved |
+| Interrupted install | candidate present, live tree absent, journal open | `PARTIAL_INSTALL`; `recover` required |
+| Inconsistent | unit present, binaries absent; or a manifest whose hashes do not match | `INCONSISTENT`; exit 10 |
+| Failed first installation | failure injected at each activation step | original absence restored; pre-existing files untouched |
+| Upgrade of a builder installation | valid manifest | `EXISTING_MANAGED_BUILD`; normal upgrade |
+| Migration from a vendor-precompiled PHP | a CWP CDN-installed php-fpm85 (disposable VPS) | `EXISTING_CWP_BUILD`; pools and `php.ini` preserved; no inherited extension binary reused; module inventories match the plan |
+| Migration from a locally compiled CWP PHP | a CWP selector build with Redis selected | same; the Redis server installed by CWP is left as is |
+| Custom build without traces | neither CWP traces nor a manifest | `EXISTING_CUSTOM_BUILD`; ownership not claimed |
+| Duplicate module loading | an inherited INI loads a built-in extension | rejected with the file named |
+| Startup warning | an inherited INI references a missing `.so` | validation fails |
+
 ## 6. Order of first VPS sessions
 
 | Session | Restore | Purpose | Prerequisite prompt |
 | --- | --- | --- | --- |
-| V1 | 03 | T0 baseline answers (done: O-01, O-03, O-04, O-06, O-07, O-18, O-19, O-20; next: O-12, O-10, O-15) | none |
+| V1 | 03 | T0 baseline answers (done: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21, O-22; next: O-10, O-15) | none |
 | V2 | 03 | `plan` and `check` only (read-only phases) | P04 |
 | V3 | 03 | `build` only: staging + stage tests, no activation | P08 |
 | V4 | 03 | T1 full install | P11A |

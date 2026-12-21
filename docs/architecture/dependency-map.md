@@ -118,7 +118,7 @@ Runtime packages: the non-devel counterparts are pulled in as dependencies of th
 | `mcrypt` | Not supported on 8.5 (hook skips it) | `hooks/el9/8.5/external_modules/mcrypt.sh` |
 | `ldap.sh` symlink hack, `firebird.sh` libncurses symlink | Global symlinks into system lib dirs | F-11 |
 | Redis / Memcached server installation in extension hooks | Server lifecycle is not the PHP builder's job | F-15 |
-| Monit **installation** | Builder should integrate with Monit only if present | F-15 |
+| Monit **installation** | Builder never installs Monit; preserves existing monitoring and registers a check only on `--enable-monit` (O-12, architecture §19) | F-15 |
 
 ## 6. Execution order
 
