@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+# policy-file-allow: CPB011 the fixtures reproduce rpm -V output for the /usr/local library directory
 # Synthetic regression fixtures for four-phase dependency provenance
 # (AC-62): metadata (pkg-config), compiler header, link input and runtime
 # library. The checker that P04-P06 add must report a violation for
@@ -42,4 +43,33 @@ field() { awk -F= -v k="$2" '$0 !~ /^#/ && $1 == k { sub(/^[^=]*=/, ""); print }
     done
     [[ -n "$(field "${f}" host.shadow)" ]]
     [[ "$(field "${f}" verdict)" == host-warning ]]
+}
+
+@test "dependency fixtures: scenario I, PCRE2 without JIT, is a violation" {
+    local f="${FIX}/no-jit/libpcre2-8.evidence"
+    [[ "$(field "${f}" runtime.jit)" == 0 && "$(field "${f}" expected.jit)" == 1 ]]
+    [[ "$(field "${f}" run)" == succeeded && "$(field "${f}" verdict)" == violation ]]
+}
+
+@test "dependency fixtures: scenario J, modified RPM-owned symlinks, are pre-existing" {
+    run grep -cE '^\.\.\.\.L\.\.\.\. +/usr/local/lib/libpcre2-(8|posix)\.so(\.3)?$' \
+        "${FIX}/rpm-verify/modified-symlinks.before"
+    assert_output 3
+    run cmp "${FIX}/rpm-verify/modified-symlinks.before" "${FIX}/rpm-verify/modified-symlinks.after"
+    assert_success
+    [[ ! -s "${FIX}/rpm-verify/clean.before" ]]
+}
+
+@test "dependency fixtures: scenario P, transitive system PCRE2 with bundled PHP PCRE2" {
+    local f="${FIX}/transitive/php.evidence"
+    [[ "$(field "${f}" php.needed.pcre2)" == no && "$(field "${f}" php.pcre.bundled)" == yes ]]
+    [[ "$(field "${f}" transitive.via)" == libselinux.so.1 && "$(field "${f}" transitive.owner)" == pcre2 ]]
+    [[ "$(field "${f}" verdict)" == reported ]]
+}
+
+@test "dependency fixtures: scenario Q, an FPM configuration error is not a PCRE2 failure" {
+    local f="${FIX}/misclassification/fpm.evidence"
+    [[ "$(field "${f}" failure)" == fpm-config ]]
+    [[ "$(field "${f}" pcre.functional)" == ok ]]
+    [[ "$(field "${f}" verdict)" == not-pcre2 ]]
 }

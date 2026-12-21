@@ -1,0 +1,11 @@
+# Synthetic, scenario P: php and php-fpm have no NEEDED libpcre2 and use the
+# bundled PCRE2; libselinux pulls in the distribution libpcre2-8. Reported
+# with its provider, not a violation.
+php.needed.pcre2=no
+php.pcre.bundled=yes
+php.pcre.jit=1
+transitive.library=libpcre2-8.so.0
+transitive.via=libselinux.so.1
+transitive.path=/usr/lib64/libpcre2-8.so.0.11.0
+transitive.owner=pcre2
+verdict=reported
