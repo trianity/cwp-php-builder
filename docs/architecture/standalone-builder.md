@@ -429,6 +429,7 @@ Build and activation may be hours or days apart, and an unattended CWP update ca
 | Application FPM configuration | user pools changed in the CWP UI | refresh preserved files and re-run the candidate checks (section 11, step 11) |
 | Target filesystem and mount identity | `/opt` remounted or moved | block: the rename guarantee may no longer hold |
 | Relevant package versions | `libc-client`, `libpq` or `openssl-libs` updated | re-run the affected checks |
+| Protected vendor packages (`OS_PROTECTED_PACKAGES`) | `cwp-php-libs` updated, or an RPM-owned file of it changed, between build and activation | compare version, `rpm -V` and file hashes with the build fingerprint; revalidate linkage (AC-60); block if the candidate now resolves anything differently |
 
 Changes are classified as harmless (for example new PIDs after an unrelated restart), revalidatable or blocking. Activation proceeds only when every assumption the build relied on is revalidated; otherwise it stops with exit 10 and a report of the differences. The builder never restores a stale panel configuration or library after an independent CWP update. Discovery is implemented in P04; the comparison and revalidation in P11A.
 
@@ -500,3 +501,21 @@ Operator-reported vendor behaviour (from a CWP newsletter, not verified): CWP in
 - Operator-owned configuration is preserved (section 5.4).
 - CLI and FPM module inventories are verified independently, and any PHP startup warning (for example "Module already loaded" or "Unable to load dynamic library") fails validation.
 - **Redis.** The phpredis extension is mandatory (requirements contract). A Redis or Valkey server is independent of the PHP build: it is never installed or configured as a side effect of compiling PHP; local and remote backends are supported; existing Redis and Valkey installations and CWP Rspamd's dedicated Redis instance are preserved and never used by tests.
+
+## 23. Dynamic linkage of new artifacts
+
+Evidence (V1, confirmed, O-23 and O-24): the CWP-supplied global PHP CLI and LiteSpeed `lsphp` link a private OpenSSL 1.1 through an RPATH into `/usr/local/opensslso` while the system `libcurl` and `libc-client` they load need OpenSSL 3, so both majors share one process; that tree belongs to the protected RPM `cwp-php-libs` (dependency strategy §10.1).
+
+For every artifact this builder produces, now the 8.5 CLI, FPM and shared extensions and later the CGI and LSAPI binaries of section 24, the stage tests (P06) and the live verification (P11A) inspect `DT_NEEDED`, `DT_RPATH` and `DT_RUNPATH` and the transitive closure, and reject OpenSSL 1.1, mixed OpenSSL majors, references to `/usr/local/opensslso` and unapproved RPATH or RUNPATH entries (AC-60). The build environment clears `PKG_CONFIG_PATH`, `PKG_CONFIG_LIBDIR` and every inherited compiler and linker variable (section 5.1). These rules apply to new artifacts only: unrelated vendor installations are preserved as they are, and the builder never patches an RPATH, creates a SONAME symlink or replaces a CWP-provided library.
+
+## 24. Future build profiles (not scheduled)
+
+The current implementation target remains the versioned application PHP-FPM 8.5 on EL9. The architecture keeps three independent build profiles possible, each with its own install prefix, configure arguments, verification and activation:
+
+| Profile | Artifact | Activation target |
+| --- | --- | --- |
+| Versioned application PHP-FPM | `/opt/alt/php-fpmXY/usr` (today) | the CWP PHP-FPM service of that version |
+| Global PHP CLI/CGI | a CLI and CGI build replacing CWP's global PHP only if the operator opts in | the global PHP paths, with the vendor installation preserved for rollback |
+| LiteSpeed PHP (LSAPI) | an `lsphp` build | the LiteSpeed handler configuration |
+
+They share the requirements contract, dependency resolution, source verification, compiler environment isolation and ELF verification. Each needs its own profile, acceptance criteria and integration run before it is supported; none changes the vendor binaries it would replace.

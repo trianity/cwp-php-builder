@@ -39,7 +39,7 @@ flowchart TD
 
 | Scenario | Start | Steps | Criteria |
 | --- | --- | --- | --- |
-| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions. Answered in V1: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21, O-22. Outstanding: O-10, O-15 | input to P03 |
+| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions. Answered in V1: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21, O-22, O-23, O-24. Outstanding: O-10, O-15 | input to P03 |
 | T1 Clean install | fresh 03 | baseline → `./build.sh check 8.5.14` → `./build.sh install 8.5.14` → after-capture → functional tests → CWP UI checklist | AC-01…AC-25, AC-27…AC-29, AC-35, AC-36 |
 | T2 Repeat | after T1 | `./build.sh install 8.5.14` again → after-capture | AC-30 |
 | T3 Takeover | fresh 03 + CWP selector build of php-fpm85 via the CWP UI (the old "step 1") | create a test account on 8.5, record pools, then run the builder | AC-26, AC-14 (shows what the legacy build changed vs. what the builder changes) |
@@ -177,11 +177,24 @@ Independent L3 fixture trees, one per state; VPS variants on disposable clones.
 | Duplicate module loading | an inherited INI loads a built-in extension | rejected with the file named |
 | Startup warning | an inherited INI references a missing `.so` | validation fails |
 
+### 5.6 Linkage and protected vendor packages (AC-14, AC-60, AC-61)
+
+| Scenario | Setup | Expected |
+| --- | --- | --- |
+| **V1 mixed OpenSSL structure** (O-23) | `tests/fixtures/elf/bad/cwp-global-php`: OpenSSL 1.1 through an RPATH into `/usr/local/opensslso`, OpenSSL 3 through `libcurl` and `libc-client`, legacy `libpcre` | the P06 checker rejects it with each reason |
+| Accepted shape | `tests/fixtures/elf/good` | accepted |
+| Inherited pkg-config path | caller exports `PKG_CONFIG_PATH` into the private OpenSSL tree | not passed to `configure`; the build links OpenSSL 3 |
+| Unapproved RUNPATH | a fixture extension with a RUNPATH | rejected |
+| Vendor binaries untouched | after an install on the test server | CWP global PHP, `lsphp` and the panel PHP binaries byte-identical; no RPATH or symlink changed |
+| Pre-existing modified RPM-owned file | fake `rpm -V` reports a `cwp-php-libs` file as modified before the run | reported as pre-existing; the run passes if nothing else changed |
+| Concurrent vendor RPM update during the build | fake `cwp-php-libs` version changes between `build` start and end | the artifact fingerprint records it; `activate` revalidates |
+| Concurrent vendor RPM update before activation | version or file hashes differ from the build fingerprint | drift: linkage revalidated, or exit 10 |
+
 ## 6. Order of first VPS sessions
 
 | Session | Restore | Purpose | Prerequisite prompt |
 | --- | --- | --- | --- |
-| V1 | 03 | T0 baseline answers (done: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21, O-22; next: O-10, O-15) | none |
+| V1 | 03 | T0 baseline answers (done: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21, O-22, O-23, O-24; next: O-10, O-15) | none |
 | V2 | 03 | `plan` and `check` only (read-only phases) | P04 |
 | V3 | 03 | `build` only: staging + stage tests, no activation | P08 |
 | V4 | 03 | T1 full install | P11A |

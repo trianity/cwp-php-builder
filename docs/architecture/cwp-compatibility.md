@@ -118,6 +118,8 @@ Priority: **P1** blocks Prompt 02/03 design, **P2** needed before the first VPS 
 | O-12 | Monit 6 optional, installed and running with no application check (`monit summary`: System only); CWP's php-fpm85 template exists as a reference (architecture §19) |
 | O-21 | `csf.pignore` lists the panel php-fpm executable twice, no application PHP-FPM entry (architecture §20). Reported under the label O-10; recorded as O-21 because O-10 is the MySQL socket question |
 | O-22 | Fresh CWP before any PHP selector run: `/opt/alt` absent; panel PHP, CWP configuration, global `php.ini`, `php.d` and `php.d.prebuild` present; no global PHP binary; `mbstring.ini` only in `php.d.prebuild` (architecture §21, §22). Reported under the label O-05; recorded as O-22 because O-05 is the production `rpm -V libavif` check |
+| O-23 | CWP global PHP CLI (8.3 series) and LiteSpeed `lsphp`: OpenSSL 1.1 needed directly through an RPATH into `/usr/local/opensslso`, OpenSSL 3 through the system `libcurl` and the CWP `libc-client`: mixed majors in one process; also the CWP `libpcre2-8` and legacy `libpcre` (strategy §10.1, architecture §23) |
+| O-24 | `cwp-php-libs` RPM owns the CWP linker configuration, the CWP PCRE2 and libavif copies and the private OpenSSL 1.1 tree with its pkg-config metadata; protected vendor package (`OS_PROTECTED_PACKAGES`) |
 
 | ID | Pri | Where | Question | Why it matters | Command (read-only) | Expected output | Effect on architecture |
 | --- | --- | --- | --- | --- | --- | --- | --- |

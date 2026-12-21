@@ -52,6 +52,7 @@ Without `--os`, the OS is the only one the matrix lists for the requested minor;
 | `OS_OBSERVATION_SOURCE` | scalar | if observations are listed | free text naming the observation |
 | `OS_OBSERVED_PRESENT`, `OS_OBSERVED_ABSENT` | arrays | no | package names; a name may not be in both. A name counts as needed when it is a selected package or the runtime library of one. Declarations stay complete whatever the baseline has installed |
 | `OS_TEST_BACKENDS` | records | no | `capability\|package\|executable\|note`: the disposable backend the integration harness starts for a contract capability (for example `redis\|redis\|redis-server`; Valkey on EL10). Never installed or started by the builder. One per capability; the capability must exist in the contract |
+| `OS_PROTECTED_PACKAGES` | records | no | `package\|vendor\|note`: vendor packages the builder never installs, replaces, removes or links against (for example `cwp-php-libs`, O-24). P04 records their versions, `rpm -V` output and file hashes; P11A compares them after the run and treats an update between build and activation as drift. A protected package must not also be declared in `OS_PACKAGES` or `OS_RUNTIME_LIBRARIES` (exit 8) |
 | `OS_OPEN_ITEMS` | records | no | `id\|status\|text` (§6) |
 
 Records are array elements whose fields are separated by `|`. The field count is exact; empty fields are kept.

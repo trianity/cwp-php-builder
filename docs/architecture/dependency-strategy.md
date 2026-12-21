@@ -176,7 +176,7 @@ O-18 (confirmed, test server only): an XFS root filesystem of about 44 GB with a
 
 ## 9. Outstanding observations
 
-Answered in V1 and recorded as confirmed evidence: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21 (CSF baseline), O-22 (fresh filesystem baseline and inherited INI files). Still requested one at a time on the disposable EL9 test server (read-only commands in [cwp-compatibility.md §6](cwp-compatibility.md#6-missing-observations)):
+Answered in V1 and recorded as confirmed evidence: O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21 (CSF baseline), O-22 (fresh filesystem baseline and inherited INI files), O-23 (mixed OpenSSL in the CWP global PHP and lsphp), O-24 (cwp-php-libs). Still requested one at a time on the disposable EL9 test server (read-only commands in [cwp-compatibility.md §6](cwp-compatibility.md#6-missing-observations)):
 
 1. **O-10**: compiled-in MySQL socket.
 2. **O-15**: SELinux mode (relevant for §11 and the swap).
@@ -200,6 +200,19 @@ Consequences:
 - Runtime verification moves to the implementation milestones (D-10): the stage tests (P06) and the live verification (P11A) record the actual resolution, direct and transitive, of the CLI, FPM and every extension (`ldd`, `LD_DEBUG=libs`), and report every library loaded from `/usr/local`.
 - The CWP panel PHP's linkage is captured before and after a deployment and must be identical (AC-20).
 - Unintended new global exposure is detected by comparing `/etc/ld.so.conf*`, the linker cache and the `/usr/local` library directories before and after a run (AC-14).
+
+### 10.1 CWP's private OpenSSL 1.1 and cwp-php-libs (O-23, O-24)
+
+The CWP-supplied global PHP CLI (`/usr/local/bin/php`, 8.3 series) and LiteSpeed `lsphp` on a fresh server were built with `PKG_CONFIG_PATH` pointing into `/usr/local/opensslso`. Each needs `libssl.so.1.1` and `libcrypto.so.1.1` directly through `DT_RPATH /usr/local/opensslso/lib`, and also `libcurl.so.4` and `libc-client.so.2007`, which themselves need the distribution `libssl.so.3` and `libcrypto.so.3`. Both OpenSSL majors are therefore loaded into one process, together with the CWP `libpcre2-8` and the legacy `libpcre.so.1` (O-23). The RPM `cwp-php-libs` owns the CWP linker configuration file, the CWP `libpcre2-8`, `libpcre2-posix` and `libavif` copies, and the whole `/usr/local/opensslso` tree with headers, static and shared libraries and pkg-config metadata (O-24).
+
+Rules for **newly built artifacts only** (AC-60, AC-61):
+
+- On EL9, OpenSSL is the distribution `openssl-libs` 3.x, through the distribution pkg-config directories only. `PKG_CONFIG_PATH`, `PKG_CONFIG_LIBDIR` and every compiler and linker variable of the caller are cleared; `/usr/local/opensslso` and the other `/usr/local` trees are never searched.
+- `DT_NEEDED`, `DT_RPATH` and `DT_RUNPATH` of the CLI, FPM and every shared extension (and of future CGI and LSAPI binaries) are inspected, with the transitive closure. Rejected: `libssl.so.1.1` or `libcrypto.so.1.1` anywhere, more than one OpenSSL major in the closure, any path into `/usr/local/opensslso`, and any RPATH or RUNPATH that is not explicitly approved (none is for 8.5).
+- PHP's OpenSSL header and library versions, as `php -i` reports them for the CLI and a FastCGI request reports them for FPM, must both be major 3; cURL's SSL backend (`curl_version()['ssl_version']`) is checked separately; IMAP over TLS is exercised; the running FPM master and workers are checked through `/proc/<pid>/maps`.
+- A legacy `libpcre.so.1` or any `libpcre2` in the closure is reported; PHP keeps its bundled PCRE2 with JIT.
+- `tests/fixtures/elf` holds the observed mixed structure (rejected) and the accepted shape, for the P06 checker.
+- Existing vendor binaries are never repaired: no RPATH patching, no SONAME symlinks, no replacement of `cwp-php-libs` files. `cwp-php-libs` is a protected package (`OS_PROTECTED_PACKAGES`): never overwritten, removed or replaced, its linker configuration never changed, its private OpenSSL metadata never used. Its version, `rpm -V` output and file hashes are recorded before and after a run; pre-existing verification differences are kept apart from changes made by the run; an update between build and activation is drift (architecture §17).
 
 ## 11. Filesystems and storage (O-18, for P04)
 
