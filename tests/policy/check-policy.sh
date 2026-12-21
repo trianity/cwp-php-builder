@@ -8,6 +8,13 @@
 #   and hooks/, docs/ and .tools/ are excluded). With PATHs, exactly those
 #   files are checked.
 #
+# Paths: every path (explicit or discovered) is canonicalized with realpath
+#   (relative paths are taken relative to DIR; dot segments and symlinks are
+#   resolved) before classification. Rules, test-only exceptions and workflow
+#   checks apply to the canonical repository-relative path, which is also the
+#   path reported. A path that resolves outside DIR is a usage error (exit 2).
+#   Equivalent paths are checked once.
+#
 # Output: one line per violation, "path:line:RULE: message", sorted.
 # Exit:   0 no violations, 1 violations found, 2 usage error.
 #
@@ -177,9 +184,27 @@ check_file() {
     esac
 }
 
+# canonical_rel <canonical-root> <path>
+# Print the canonical root-relative path of an existing regular file. Exit 2
+# when the path does not exist or resolves outside the root.
+canonical_rel() {
+    local root="$1" path="$2" abs
+    [[ "${path}" == /* ]] || path="${root}/${path}"
+    if ! abs="$(realpath -e -- "${path}" 2>/dev/null)" || [[ ! -f "${abs}" ]]; then
+        printf 'check-policy: no such file: %s\n' "$2" >&2
+        exit 2
+    fi
+    if [[ "${abs}" != "${root}"/* ]]; then
+        printf 'check-policy: path resolves outside the repository root: %s\n' "$2" >&2
+        exit 2
+    fi
+    printf '%s\n' "${abs#"${root}"/}"
+}
+
 main() {
-    local root='' rel out
-    local -a paths=()
+    local root='' rel canon out
+    local -a paths=() rels=()
+    local -A seen=()
 
     while (($# > 0)); do
         case "$1" in
@@ -201,25 +226,21 @@ main() {
         printf 'check-policy: not a directory: %s\n' "${root}" >&2
         exit 2
     }
-    root="$(cd "${root}" && pwd)"
+    root="$(realpath -e -- "${root}")"
 
     if ((${#paths[@]} == 0)); then
         mapfile -t paths < <(cpb_project_files "${root}")
-    else
-        local -a rels=()
-        for rel in "${paths[@]}"; do
-            [[ "${rel}" == /* ]] && rel="${rel#"${root}"/}"
-            if [[ ! -f "${root}/${rel}" ]]; then
-                printf 'check-policy: no such file: %s\n' "${rel}" >&2
-                exit 2
-            fi
-            rels+=("${rel}")
-        done
-        paths=("${rels[@]}")
     fi
+    for rel in "${paths[@]}"; do
+        canon="$(canonical_rel "${root}" "${rel}")" || exit 2
+        [[ -n "${seen[${canon}]:-}" ]] && continue
+        seen[${canon}]=1
+        rels+=("${canon}")
+    done
+    ((${#rels[@]} > 0)) || return 0
 
     out="$(
-        for rel in "${paths[@]}"; do
+        for rel in "${rels[@]}"; do
             check_file "${root}" "${rel}"
         done | LC_ALL=C sort -t: -k1,1 -k2,2n -u
     )"

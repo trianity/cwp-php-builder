@@ -67,6 +67,8 @@ A file under `tests/` that must contain samples may declare, within its first 10
 
 `ALL` is accepted instead of a list. File-level allows outside `tests/` are themselves a violation.
 
+The checker classifies the canonical path, not the spelling it was given. Each path, explicit or discovered, is resolved with `realpath`: relative paths are taken from the repository root, and dot segments and symlinks are resolved. Rules, the `tests/` exception and the `.github/workflows/` checks apply to the resolved repository-relative path, and that path is the one reported. So `tests/../c.sh`, or a symlink under `tests/` that points to `c.sh`, is treated exactly like `c.sh`. A path that resolves outside the repository root is a usage error (exit `2`). Equivalent paths are checked only once.
+
 ## Writing tests
 
 - Unit and fixture tests live in `tests/unit/*.bats` and start with `load test_helper`, which loads `bats-support` and `bats-assert` from `.tools/` and provides `make_sandbox` and `write_file`.

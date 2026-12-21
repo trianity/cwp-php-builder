@@ -249,3 +249,149 @@ assert_clean() {
     run "${CHECK}" --bogus
     assert_failure 2
 }
+
+# --- Path normalization (review finding 1) ----------------------------------
+
+# root_fixture: a root-level file that abuses a file-level allow.
+root_fixture() {
+    write_file c.sh '#!/bin/bash' '# policy-file-allow: CPB010 not a test file' 'ldconfig'
+    mkdir -p "${SANDBOX}/tests"
+}
+
+# assert_root_fixture_rejected: the abuse is reported under the canonical name.
+assert_root_fixture_rejected() {
+    assert_failure 1
+    assert_output --partial 'c.sh:2:CPB000:'
+    assert_output --partial 'c.sh:3:CPB010:'
+    refute_line --regexp '^tests/'
+}
+
+@test "path: root-level fixture is rejected as c.sh" {
+    root_fixture
+    run "${CHECK}" --root "${SANDBOX}" c.sh
+    assert_root_fixture_rejected
+}
+
+@test "path: tests/../c.sh is classified as c.sh" {
+    root_fixture
+    run "${CHECK}" --root "${SANDBOX}" tests/../c.sh
+    assert_root_fixture_rejected
+}
+
+@test "path: ./tests/./../c.sh is classified as c.sh" {
+    root_fixture
+    run "${CHECK}" --root "${SANDBOX}" ./tests/./../c.sh
+    assert_root_fixture_rejected
+}
+
+@test "path: absolute path with dot segments is classified as c.sh" {
+    root_fixture
+    run "${CHECK}" --root "${SANDBOX}" "${SANDBOX}/tests/../c.sh"
+    assert_root_fixture_rejected
+}
+
+@test "path: symlink under tests/ to a root-level file is classified by its target" {
+    root_fixture
+    ln -s ../c.sh "${SANDBOX}/tests/link.sh"
+    run "${CHECK}" --root "${SANDBOX}" tests/link.sh
+    assert_root_fixture_rejected
+}
+
+@test "path: symlinked tests/ directory does not grant test exceptions" {
+    write_file lib/c.sh '#!/bin/bash' '# policy-file-allow: CPB010 not a test file' 'ldconfig'
+    ln -s lib "${SANDBOX}/tests"
+    run "${CHECK}" --root "${SANDBOX}" tests/c.sh
+    assert_failure 1
+    assert_output --partial 'lib/c.sh:2:CPB000:'
+}
+
+@test "path: default discovery classifies a symlink by its target" {
+    root_fixture
+    ln -s ../c.sh "${SANDBOX}/tests/link.bats"
+    run "${CHECK}" --root "${SANDBOX}"
+    assert_root_fixture_rejected
+}
+
+@test "path: equivalent paths are checked once" {
+    write_file lib/a.sh '#!/bin/bash' 'ldconfig'
+    run "${CHECK}" --root "${SANDBOX}" lib/a.sh ./lib/a.sh "${SANDBOX}/lib/../lib/a.sh"
+    assert_failure 1
+    assert_output 'lib/a.sh:2:CPB010: changes the global linker cache'
+}
+
+@test "path: legitimate test exception via absolute path is honoured" {
+    write_file tests/unit/s.bats '#!/usr/bin/env bats' '# policy-file-allow: CPB010 sample data' 'ldconfig'
+    run "${CHECK}" --root "${SANDBOX}" "${SANDBOX}/tests/unit/s.bats"
+    assert_success
+}
+
+@test "path: legitimate test exception via dot segments is honoured" {
+    write_file tests/unit/s.bats '#!/usr/bin/env bats' '# policy-file-allow: CPB010 sample data' 'ldconfig'
+    write_file lib/x.sh 'true'
+    run "${CHECK}" --root "${SANDBOX}" lib/../tests/./unit/s.bats
+    assert_success
+}
+
+@test "path: root given through a symlink keeps test exceptions" {
+    write_file tests/s.bats '#!/usr/bin/env bats' '# policy-file-allow: CPB010 sample data' 'ldconfig'
+    ln -s "${SANDBOX}" "${BATS_TEST_TMPDIR}/root-link"
+    run "${CHECK}" --root "${BATS_TEST_TMPDIR}/root-link" tests/s.bats
+    assert_success
+    run "${CHECK}" --root "${BATS_TEST_TMPDIR}/root-link" "${SANDBOX}/tests/s.bats"
+    assert_success
+}
+
+@test "path: relative path escaping the root is rejected" {
+    printf '#!/bin/bash\nldconfig\n' >"${BATS_TEST_TMPDIR}/outside.sh"
+    run "${CHECK}" --root "${SANDBOX}" ../outside.sh
+    assert_failure 2
+    assert_output --partial 'outside the repository root'
+}
+
+@test "path: absolute path outside the root is rejected" {
+    printf '#!/bin/bash\nldconfig\n' >"${BATS_TEST_TMPDIR}/outside.sh"
+    run "${CHECK}" --root "${SANDBOX}" "${BATS_TEST_TMPDIR}/outside.sh"
+    assert_failure 2
+    assert_output --partial 'outside the repository root'
+}
+
+@test "path: symlink escaping the root is rejected" {
+    printf '#!/bin/bash\nldconfig\n' >"${BATS_TEST_TMPDIR}/outside.sh"
+    mkdir -p "${SANDBOX}/tests"
+    ln -s "${BATS_TEST_TMPDIR}/outside.sh" "${SANDBOX}/tests/escape.sh"
+    run "${CHECK}" --root "${SANDBOX}" tests/escape.sh
+    assert_failure 2
+    assert_output --partial 'outside the repository root'
+}
+
+@test "path: default discovery rejects a symlink escaping the root" {
+    printf '#!/bin/bash\nldconfig\n' >"${BATS_TEST_TMPDIR}/outside.sh"
+    mkdir -p "${SANDBOX}/lib"
+    ln -s "${BATS_TEST_TMPDIR}/outside.sh" "${SANDBOX}/lib/escape.sh"
+    run "${CHECK}" --root "${SANDBOX}"
+    assert_failure 2
+    assert_output --partial 'outside the repository root'
+}
+
+@test "path: workflow checks apply to a dot-segment path" {
+    write_file .github/workflows/ci.yml 'on: push' 'jobs: {}'
+    mkdir -p "${SANDBOX}/docs"
+    run "${CHECK}" --root "${SANDBOX}" docs/../.github/./workflows/ci.yml
+    assert_failure 1
+    assert_output --partial '.github/workflows/ci.yml:1:CPB040:'
+}
+
+@test "path: workflow checks follow a symlink to the workflow file" {
+    write_file .github/workflows/ci.yml 'on: push' 'jobs: {}'
+    ln -s .github/workflows/ci.yml "${SANDBOX}/ci-link.yml"
+    run "${CHECK}" --root "${SANDBOX}" ci-link.yml
+    assert_failure 1
+    assert_output --partial '.github/workflows/ci.yml:1:CPB040:'
+}
+
+@test "path: workflow-looking path outside .github/workflows is not a workflow" {
+    write_file .github/ci.yml 'on: push' 'jobs: {}'
+    mkdir -p "${SANDBOX}/.github/workflows"
+    run "${CHECK}" --root "${SANDBOX}" .github/workflows/../ci.yml
+    assert_success
+}
