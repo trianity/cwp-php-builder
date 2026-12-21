@@ -501,7 +501,7 @@ run_with_stubs() {
     assert_line '  pkg-config:          PKG_CONFIG_PATH and PKG_CONFIG_LIBDIR unset; system directories only; the /usr/local trees, including a private OpenSSL, are never searched'
     run_fixture_plan 8.5.14
     run section 'Verification phases'
-    assert_line --regexp '^  stage_verify +.*DT_NEEDED, RPATH and RUNPATH of CLI, FPM and every shared extension.*OpenSSL 3 only \(header and runtime major 3, no 1\.1, no mixed majors, nothing from a private OpenSSL\), cURL SSL backend.*no libpcre or libpcre2'
+    assert_line --regexp '^  stage_verify +.*DT_NEEDED, RPATH and RUNPATH of CLI, FPM and every shared extension.*OpenSSL 3 only \(header and runtime major 3, no 1\.1, no mixed majors, nothing from a private OpenSSL\), cURL SSL backend.*PHP PCRE2 proven bundled; a transitive libpcre or libpcre2 of a system library reported with its provider, not rejected'
     run_fixture_plan 8.5.14
     run section 'Verification phases'
     assert_line --regexp '^  live_verify +.*mapped OpenSSL of the running FPM master and workers.*IMAP over TLS'
@@ -512,4 +512,13 @@ run_with_stubs() {
     assert_success
     run section 'Protected vendor packages (never installed, replaced or removed; rpm -V and file hashes before and after, updates detected as drift)'
     assert_output '  vendor-libs          fixture-vendor       fixture protected vendor package'
+}
+
+@test "plan: native dependencies are checked in four phases with canonical paths" {
+    run_fixture_plan 8.5.14
+    assert_success
+    run section 'Build environment (planned)'
+    assert_line '  dependency phases:   metadata (pkg-config), compiler header, link input, runtime library; each compared with the expected provider, root and version (P04-P06)'
+    assert_line '  provenance:          canonical paths and package ownership, never file names or SONAMEs alone; pkg-config is not trusted alone; fail closed'
+    assert_line '  search paths:        compiler and linker built-in search paths are discovered, never assumed cleared by env -i; host-wide configuration is never changed'
 }

@@ -520,3 +520,11 @@ expect_real_profile_error() {
     run grep -E '1\.0-2|libavif\.so\.15' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
     assert_failure
 }
+
+@test "el9: O-25 records cross-phase PCRE2 contamination without host details" {
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-25 +production EL9 host: .*pkg-config, the compiler header, the link input and the runtime library came from different PCRE2 builds.*compiled and ran.*environment sanitization alone does not isolate dependencies'
+    run grep -iE 'sandeep' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
+    assert_failure
+}

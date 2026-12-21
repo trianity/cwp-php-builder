@@ -46,7 +46,7 @@ readonly -a CPB_ACTIVATION_PHASES=(
 
 # phase|what it checks
 readonly -a CPB_VERIFY_PHASES=(
-    'stage_verify|version, NTS, CLI start, PCRE JIT; DT_NEEDED, RPATH and RUNPATH of CLI, FPM and every shared extension, direct and transitive: OpenSSL 3 only (header and runtime major 3, no 1.1, no mixed majors, nothing from a private OpenSSL), cURL SSL backend, no libpcre or libpcre2, ldd ownership; each extension (P06-P08)'
+    'stage_verify|version, NTS, CLI start, PCRE JIT; DT_NEEDED, RPATH and RUNPATH of CLI, FPM and every shared extension, direct and transitive: OpenSSL 3 only (header and runtime major 3, no 1.1, no mixed majors, nothing from a private OpenSSL), cURL SSL backend, PHP PCRE2 proven bundled; a transitive libpcre or libpcre2 of a system library reported with its provider, not rejected; ldd ownership; each extension (P06-P08)'
     'candidate_test|php-fpm -t, php -m and FastCGI requests to an isolated temporary FPM instance (P10)'
     'live_verify|service active, pools, sockets, FastCGI, CLI, mapped OpenSSL of the running FPM master and workers, IMAP over TLS; CWP panel PHP: both panel FPM services not restarted, mapped libraries, hashes and linker configuration unchanged, panel answers (P11A)'
     'verify|post-install suite against the live installation (P11A)'
@@ -256,6 +256,9 @@ _cpb_plan_build_environment() {
     _cpb_kv 'compiler flags' 'CFLAGS=-O2 -g0, LDFLAGS empty (architecture 5.1; reviewed in P05)'
     _cpb_kv 'inherited flags' 'none: compiler, linker and pkg-config variables of the caller are not passed'
     _cpb_kv pkg-config 'PKG_CONFIG_PATH and PKG_CONFIG_LIBDIR unset; system directories only; the /usr/local trees, including a private OpenSSL, are never searched'
+    _cpb_kv 'dependency phases' 'metadata (pkg-config), compiler header, link input, runtime library; each compared with the expected provider, root and version (P04-P06)'
+    _cpb_kv provenance 'canonical paths and package ownership, never file names or SONAMEs alone; pkg-config is not trusted alone; fail closed'
+    _cpb_kv 'search paths' 'compiler and linker built-in search paths are discovered, never assumed cleared by env -i; host-wide configuration is never changed'
     _cpb_kv jobs 'computed at build time: max(1, min(nproc, MemAvailable MiB / 1200))'
     printf '\n'
 }

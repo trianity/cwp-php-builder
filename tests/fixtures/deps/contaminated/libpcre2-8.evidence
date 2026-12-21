@@ -1,0 +1,25 @@
+# policy-file-allow: CPB011 reproduces a runtime resolution into the /usr/local library directory
+# Synthetic fixture modelled on O-25: one dependency, four phases, three
+# builds (versions A, B, C) with one SONAME. Compilation and execution
+# succeed; the checker (P04-P06) must still report a candidate violation.
+dependency=libpcre2-8
+expected.provider=pcre2-devel
+expected.includedir=/usr/include
+expected.libdir=/usr/lib64
+expected.version=B
+metadata.tool=pkg-config
+metadata.version=B
+metadata.includedir=/usr/include
+header.path=/usr/local/include/pcre2.h
+header.version=A
+link.path=/usr/lib64/libpcre2-8.so.0.11.0
+link.version=B
+link.soname=libpcre2-8.so.0
+link.owner=pcre2
+runtime.path=/usr/local/lib/libpcre2-8.so.0
+runtime.version=C
+runtime.soname=libpcre2-8.so.0
+runtime.owner=-
+build=succeeded
+run=succeeded
+verdict=violation
