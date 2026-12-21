@@ -525,3 +525,69 @@ copy_profiles_fresh() {
     assert_line --partial 'extension memcache pecl required'
     assert_line 'extension memcached pecl optional not-selected'
 }
+
+# --- mandatory extensions ---------------------------------------------------------
+
+# copy_profiles_again: start over from an unmodified fixture tree.
+copy_profiles_again() {
+    rm -rf "${PROFILES}"
+    copy_profiles
+}
+
+# mandatory <record...>: declare PHP_MANDATORY_EXTENSIONS in the PHP profile.
+mandatory() {
+    local record
+    {
+        printf 'PHP_MANDATORY_EXTENSIONS=(\n'
+        for record in "$@"; do
+            printf '    "%s"\n' "${record}"
+        done
+        printf ')\n'
+    } >>"${PROFILES}/php/8.5.sh"
+}
+
+@test "mandatory: approved mandatory extensions are listed with their basis" {
+    mandatory 'sodium|fixture: approved requirement S' 'mbstring|fixture: approved requirement M'
+    run resolve
+    assert_success
+    run grep '^mandatory ' <<<"${output}"
+    assert_output "$(printf '%s\n' \
+        'mandatory sodium fixture: approved requirement S' \
+        'mandatory mbstring fixture: approved requirement M')"
+}
+
+@test "mandatory: the key is optional" {
+    run resolve
+    assert_success
+    refute_line --partial 'mandatory '
+}
+
+@test "mandatory: a mandatory extension must be declared" {
+    mandatory 'pgsql|fixture: approved requirement'
+    expect_profile_error 'mandatory extension pgsql is not declared in PHP_EXTENSIONS'
+}
+
+@test "mandatory: a mandatory extension must be required, not optional or conditional" {
+    mandatory 'memcached|fixture: approved requirement'
+    expect_profile_error 'mandatory extension memcached must be required, not optional'
+    copy_profiles_again
+    mandatory 'imap|fixture: approved requirement'
+    expect_profile_error 'mandatory extension imap must be required, not conditional'
+}
+
+@test "mandatory: a mandatory bundled extension cannot lose its configure option" {
+    mandatory 'sodium|fixture: approved requirement'
+    edit php/8.5.sh '/^    --with-sodium$/d'
+    expect_profile_error 'bundled extension sodium needs configure option --with-sodium'
+}
+
+@test "mandatory: records need a valid name, a basis and no duplicates" {
+    mandatory 'Sodium!|fixture'
+    expect_profile_error "invalid mandatory extension name 'Sodium!'"
+    copy_profiles_again
+    mandatory 'sodium|'
+    expect_profile_error 'mandatory extension sodium needs a basis'
+    copy_profiles_again
+    mandatory 'sodium|fixture A' 'sodium|fixture B'
+    expect_profile_error 'duplicate mandatory extension sodium'
+}

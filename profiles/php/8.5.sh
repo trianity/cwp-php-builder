@@ -73,6 +73,9 @@ PHP_CONFIGURE_ARGS=(
     --with-pdo-mysql=mysqlnd
     --with-mysql-sock=/var/lib/mysql/mysql.sock
 
+    --with-pgsql
+    --with-pdo-pgsql
+
     --with-sodium
     --with-password-argon2
 )
@@ -125,6 +128,8 @@ PHP_EXTENSIONS=(
     "gd|bundled|required|-|--enable-gd|-|-"
     "mysqli|bundled|required|-|--with-mysqli|-|-"
     "pdo_mysql|bundled|required|-|--with-pdo-mysql|-|-"
+    "pgsql|bundled|required|-|--with-pgsql|-|-"
+    "pdo_pgsql|bundled|required|-|--with-pdo-pgsql|-|-"
     "sodium|bundled|required|-|--with-sodium|-|-"
 
     "imap|git|required|1.1.2|https://github.com/SirLouen/pecl-mail-imap/archive/99fd6f14f725b1c6e03cab7a53a7ea5dcf754a30.tar.gz|pending|Q-02,D-1"
@@ -135,6 +140,16 @@ PHP_EXTENSIONS=(
     "pspell|pecl|conditional|1.0.1|https://pecl.php.net/get/pspell-1.0.1.tgz|pending|Q-07"
 
     "memcached|pecl|optional|-|-|-|-"
+)
+
+# Operator-approved requirements: each must stay declared as required in
+# PHP_EXTENSIONS. Removing one needs a recorded operator decision.
+# name|basis
+PHP_MANDATORY_EXTENSIONS=(
+    "mysqli|existing MySQL support is kept (P03A)"
+    "pdo_mysql|existing MySQL support is kept (P03A)"
+    "pgsql|approved operator requirement (P03A): PostgreSQL for a planned Laravel application"
+    "pdo_pgsql|approved operator requirement (P03A): PostgreSQL for a planned Laravel application"
 )
 
 # name|note
@@ -151,5 +166,6 @@ PHP_OPEN_ITEMS=(
     "D-4|pending|bundled PCRE2 symbol export and interposition (P05 inspection)"
     "D-6|pending|options match the 8.5.14 configure script text; P05 confirms with configure --help"
     "D-8|pending|--with-fpm-systemd: generated unit and Type=notify verified in P05"
+    "D-9|pending|configure must find libpq through pkg-config (libpq >= 10); its pg_config fallback searches /usr/local (P05 checks config.log)"
     "O-10|observation|compiled-in MySQL socket /var/lib/mysql/mysql.sock exists on target servers"
 )

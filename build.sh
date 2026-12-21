@@ -39,8 +39,19 @@ Commands:
                        nothing; needs no root privileges and no network.
   help                 Show this help.
 
-Not available yet (see docs/roadmap.md): check, fetch, build, install,
-verify, rollback, status. "build.sh <version>" is short for install.
+Not available yet (see docs/roadmap.md):
+  check <version>      read-only preflight
+  fetch <version>      download and verify the sources
+  build <version>      build and validate an activation candidate; prints
+                       its build id; the live installation is not touched
+  activate <build-id>  activate one validated build (maintenance window)
+  verify <minor>       verify the live installation
+  rollback <minor>     return to the previous installation
+  status <minor>       live, previous and prepared builds
+  recover              resume or roll back an interrupted operation
+  install <version>    build, then activate that build; "build.sh <version>"
+                       is short for install
+A version alone does not identify a build: activate takes the build id.
 
 Options:
   --os <id>            Target OS profile. Default: the only OS that the
@@ -65,8 +76,8 @@ usage_error() {
 
 # Roadmap prompt that delivers each documented but unimplemented command.
 declare -A LATER_COMMANDS=(
-    [check]=P04 [fetch]=P05 [build]=P05-P08 [install]=P11
-    [verify]=P11 [rollback]=P11 [status]=P11
+    [check]=P04 [fetch]=P05 [build]=P05-P10 [install]=P11A [activate]=P11A
+    [verify]=P11A [rollback]=P11A [status]=P11A [recover]=P11A
 )
 
 main() {

@@ -20,20 +20,36 @@ readonly -a CPB_BUILD_PHASES=(
     'stage_install|make install into the staging root|P06'
     'extensions|phpize builds against the staged PHP|P07-P08'
     'stage_verify|stage tests, see verification phases|P06-P08'
-    'render|php.ini, php.d, pools, unit, Monit template|P10'
-    'candidate_test|configuration test of the candidate tree|P10'
-    'activate|directory swap and one service restart|P11'
-    'live_verify|live checks, automatic rollback on failure|P11'
-    'integrate|csf.pignore entries, Monit only if installed|P11'
-    'cleanup|remove the workspace, keep one previous tree|P11'
+    'render|php.ini, php.d, unit; live pools preserved|P10'
+    'candidate|prepare the candidate on the target filesystem|P10'
+    'candidate_test|isolated temporary FPM instance, FastCGI checks|P10'
+    'artifact|manifest, artifact and configuration identity|P10'
+    'cleanup|remove the workspace; keep candidate and artifact|P10'
+)
+
+# Activation lifecycle (docs/architecture/standalone-builder.md section 11):
+# phase|what it does|roadmap prompt
+readonly -a CPB_ACTIVATION_PHASES=(
+    'lock_journal|exclusive lock, durable operation journal|P11A'
+    'inventory|live installation, service, hashes, ownership|P11A'
+    'recheck|live configuration unchanged since the build|P11A'
+    'suspend|configured scheduled jobs, workers, monitoring|P11B'
+    'drain|graceful worker drain, bounded timeout|P11B'
+    'stop|graceful stop of the target FPM service|P11A'
+    'swap|directory swap, permissions, SELinux contexts|P11A'
+    'start|start the target FPM service|P11A'
+    'live_verify|pools, sockets, FastCGI, CLI, panel PHP|P11A'
+    'resume|restore workers, scheduled jobs, monitoring|P11B'
+    'integrate|csf.pignore entries, Monit only if installed|P11C'
+    'report|final health checks, report, keep previous tree|P11A'
 )
 
 # phase|what it checks
 readonly -a CPB_VERIFY_PHASES=(
     'stage_verify|version, NTS, CLI start, PCRE JIT, no NEEDED libpcre2, OpenSSL 3, ldd ownership, each extension (P06-P08)'
-    'candidate_test|php-fpm -t and php -m with the candidate configuration (P10)'
-    'live_verify|service active, sockets answer, CLI, CWP panel PHP unchanged (P11)'
-    'verify|post-install suite against the live installation (P11)'
+    'candidate_test|php-fpm -t, php -m and FastCGI requests to an isolated temporary FPM instance (P10)'
+    'live_verify|service active, pools, sockets, FastCGI, CLI, CWP panel PHP unchanged (P11A)'
+    'verify|post-install suite against the live installation (P11A)'
 )
 
 # _cpb_kv <label> <value>: one aligned "label: value" line.
@@ -271,6 +287,11 @@ _cpb_plan_extensions() {
     printf '  optional, not selected:\n'
     ((${#optional[@]} > 0)) || printf '    none\n'
     ((${#optional[@]} == 0)) || printf '%s\n' "${optional[@]}"
+    printf '  mandatory (approved requirements):\n'
+    ((${#CPB_MANDATORY[@]} > 0)) || printf '    none\n'
+    for record in "${CPB_MANDATORY[@]}"; do
+        printf '    %-11s %s\n' "${record%%|*}" "${record#*|}"
+    done
     printf '\n'
 }
 
@@ -279,6 +300,13 @@ _cpb_plan_phases() {
     local -i n=0
     printf 'Build phases\n'
     for record in "${CPB_BUILD_PHASES[@]}"; do
+        IFS='|' read -r phase text prompt <<<"${record}"
+        n+=1
+        printf '%4d  %-15s %-50s %s\n' "${n}" "${phase}" "${text}" "${prompt}"
+    done
+    printf '\nActivation phases (activate <build-id>, journaled, separate from the build)\n'
+    n=0
+    for record in "${CPB_ACTIVATION_PHASES[@]}"; do
         IFS='|' read -r phase text prompt <<<"${record}"
         n+=1
         printf '%4d  %-15s %-50s %s\n' "${n}" "${phase}" "${text}" "${prompt}"

@@ -113,6 +113,26 @@ setup() {
     done
 }
 
+@test "cli: activation and recovery are separate commands of later milestones" {
+    run --separate-stderr "${BUILD_SH}" activate 20261221T000000Z-0123abcd
+    assert_failure 1
+    assert_output ''
+    [[ "${stderr}" == *"command 'activate' is not available yet (roadmap P11A)"* ]]
+    run --separate-stderr "${BUILD_SH}" recover
+    assert_failure 1
+    [[ "${stderr}" == *"command 'recover' is not available yet (roadmap P11A)"* ]]
+    run --separate-stderr "${BUILD_SH}" rollback 8.5
+    [[ "${stderr}" == *"command 'rollback' is not available yet (roadmap P11A)"* ]]
+}
+
+@test "cli: help documents independent build and activation" {
+    run "${BUILD_SH}" --help
+    assert_success
+    assert_output --partial 'activate <build-id>'
+    assert_output --partial 'recover'
+    assert_output --partial 'A version alone does not identify a build'
+}
+
 @test "cli: a bare version (install shorthand) is refused" {
     run --separate-stderr "${BUILD_SH}" 8.5.14
     assert_failure 1

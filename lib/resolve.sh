@@ -18,6 +18,7 @@
 #   CPB_RUNTIME              runtime-library records whose package is selected
 #   CPB_OBSERVED             name|state, observation order
 #   CPB_EXTENSIONS           extension records, profile order
+#   CPB_MANDATORY            name|basis, profile order
 #   CPB_OPEN_ITEMS           id|status|text, OS profile first
 #   CPB_BLOCKERS             id|text
 #   CPB_COMPLETE             yes | no
@@ -40,7 +41,8 @@ readonly -a CPB_PHP_KEYS=(
     PHP_INI_SCAN_DIR:scalar PHP_FPM_CONF:scalar PHP_FPM_POOL_DIR:scalar
     PHP_FPM_USERS_DIR:scalar PHP_SOCKET_DIR:scalar PHP_SERVICE:scalar
     PHP_UNIT_FILE:scalar PHP_CONFIGURE_ARGS:array PHP_UNSUPPORTED_OPTIONS:array
-    PHP_EXTENSIONS:array PHP_BUNDLED_LIBRARIES:array PHP_OPEN_ITEMS:array
+    PHP_EXTENSIONS:array PHP_MANDATORY_EXTENSIONS:array PHP_BUNDLED_LIBRARIES:array
+    PHP_OPEN_ITEMS:array
 )
 # shellcheck disable=SC2034
 readonly -a CPB_PHP_REQUIRED=(
@@ -317,7 +319,7 @@ _cpb_validate_extensions() {
     local label="$1" record name build req version source pin open id arg
     local -a items=() refs=()
     local -A options=()
-    declare -gA CPB_EXT_SELECTED=()
+    declare -gA CPB_EXT_SELECTED=() CPB_EXT_REQUIREMENT=()
     CPB_EXTENSIONS=()
     for arg in "${CPB_CONFIGURE[@]}"; do
         options[${arg%%=*}]=1
@@ -360,9 +362,38 @@ _cpb_validate_extensions() {
             fi
             ;;
         esac
+        CPB_EXT_REQUIREMENT[${name}]="${req}"
         CPB_EXT_SELECTED[${name}]=no
         [[ "${req}" == optional ]] || CPB_EXT_SELECTED[${name}]=yes
         CPB_EXTENSIONS+=("${record}")
+    done
+}
+
+# _cpb_validate_mandatory <label>: PHP_MANDATORY_EXTENSIONS records
+# operator-approved requirements (name|basis). Each must be declared in
+# PHP_EXTENSIONS as required, so that it cannot be dropped or downgraded by
+# an edit of the extension list alone.
+_cpb_validate_mandatory() {
+    local label="$1" record name basis req
+    local -a items=()
+    local -A seen=()
+    CPB_MANDATORY=()
+    cpb_has PHP_MANDATORY_EXTENSIONS || return 0
+    cpb_get_array PHP_MANDATORY_EXTENSIONS items
+    for record in "${items[@]}"; do
+        _cpb_fields "${label}" PHP_MANDATORY_EXTENSIONS "${record}" 2 'name|basis'
+        name="${_CPB_F[0]}" basis="${_CPB_F[1]}"
+        [[ "${name}" =~ ${CPB_EXT_NAME_RE} ]] ||
+            _cpb_profile_fail "${label}: invalid mandatory extension name '${name}'"
+        [[ -n "${basis}" ]] || _cpb_profile_fail "${label}: mandatory extension ${name} needs a basis"
+        [[ -z "${seen[${name}]:-}" ]] || _cpb_profile_fail "${label}: duplicate mandatory extension ${name}"
+        seen[${name}]=1
+        req="${CPB_EXT_REQUIREMENT[${name}]:-}"
+        [[ -n "${req}" ]] ||
+            _cpb_profile_fail "${label}: mandatory extension ${name} is not declared in PHP_EXTENSIONS"
+        [[ "${req}" == required ]] ||
+            _cpb_profile_fail "${label}: mandatory extension ${name} must be required, not ${req}"
+        CPB_MANDATORY+=("${name}|${basis}")
     done
 }
 
@@ -530,6 +561,7 @@ cpb_resolve() {
     _cpb_read_open_items "${CPB_LABEL_PHP}" PHP_OPEN_ITEMS
     _cpb_validate_php "${CPB_LABEL_PHP}"
     _cpb_validate_extensions "${CPB_LABEL_PHP}"
+    _cpb_validate_mandatory "${CPB_LABEL_PHP}"
 
     cpb_manifest_read "${versions_file}" "${CPB_LABEL_VERSIONS}" "${CPB_TARGET_MINOR}"
     local listed
@@ -583,6 +615,9 @@ cpb_resolve_dump() {
             fi
             ;;
         esac
+    done
+    for record in "${CPB_MANDATORY[@]}"; do
+        printf 'mandatory %s %s\n' "${record%%|*}" "${record#*|}"
     done
     for record in "${CPB_BLOCKERS[@]}"; do
         printf 'blocker %s %s\n' "${record%%|*}" "${record#*|}"

@@ -185,7 +185,9 @@ section() {
         '    memcache    pecl  required     8.2      pin: pending  open: FX-3' \
         '    imap        git   conditional  1.1.2    pin: pending  open: FX-1' \
         '  optional, not selected:' \
-        '    memcached   pecl')"
+        '    memcached   pecl' \
+        '  mandatory (approved requirements):' \
+        '    none')"
 }
 
 @test "plan: build and verification phases are listed with their roadmap prompt" {
@@ -193,7 +195,15 @@ section() {
     assert_success
     run section 'Build phases'
     assert_line --index 0 '   1  resolve         profiles, version and dependencies (this command)  P03'
-    assert_line --regexp '^  15  cleanup '
+    assert_line --regexp '^  13  artifact +manifest, artifact and configuration identity +P10$'
+    assert_line --regexp '^  14  cleanup +'
+    run_fixture_plan 8.5.14
+    run section 'Activation phases (activate <build-id>, journaled, separate from the build)'
+    assert_success
+    assert_line --index 0 --regexp '^   1  lock_journal +'
+    assert_line --regexp '^   5  drain +.*bounded timeout'
+    assert_line --regexp '^   7  swap +'
+    assert_line --regexp '^  12  report +'
     run_fixture_plan 8.5.14
     run section 'Verification phases'
     assert_line --partial 'stage_verify'

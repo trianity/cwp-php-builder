@@ -67,6 +67,7 @@ OS_PACKAGES=(
     "libavif-devel|devel-header|epel|assumed|upstream|opt:--with-avif"
     "libsodium-devel|devel-header|epel|assumed|upstream|opt:--with-sodium"
     "libargon2-devel|devel-header|crb|assumed|upstream|opt:--with-password-argon2"
+    "libpq-devel|devel-header|appstream|assumed|upstream|opt:--with-pgsql,opt:--with-pdo-pgsql"
 
     "krb5-devel|ext-dependency|appstream|assumed|dep-map|ext:imap"
     "ImageMagick-devel|ext-dependency|epel|assumed|dep-map|ext:imagick"
@@ -85,6 +86,7 @@ OS_RUNTIME_LIBRARIES=(
     "oniguruma|distribution-rpm|appstream|oniguruma-devel|headers from crb"
     "libicu|distribution-rpm|appstream|libicu-devel|"
     "libargon2|distribution-rpm|appstream|libargon2-devel|headers from crb"
+    "libpq|distribution-rpm|appstream|libpq-devel|client library only; no PostgreSQL server, cluster or external repository"
     "libtidy|approved-repo-rpm|crb|libtidy-devel|"
     "libavif|approved-repo-rpm|epel|libavif-devel|RPM, never a source build into /usr (F-06, O-05)"
     "libsodium|approved-repo-rpm|epel|libsodium-devel|"
@@ -112,4 +114,5 @@ OS_OPEN_ITEMS=(
     "O-07|observation|CWP panel PHP binary, service and linkage"
     "O-12|observation|CWP Monit template for php-fpm85 and whether Monit is installed"
     "O-18|observation|noexec mounts and free space for the workspace and cache"
+    "O-19|observation|rpm -q and repository of libpq and libpq-devel (version >= 10), and any other installed PostgreSQL client or repository"
 )

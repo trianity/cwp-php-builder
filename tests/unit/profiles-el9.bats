@@ -68,7 +68,7 @@ section() {
 
 @test "el9: required configure options are present" {
     plan_8514
-    run section 'Configure arguments (42, one array element each, in order)'
+    run section 'Configure arguments (44, one array element each, in order)'
     assert_success
     local opt
     for opt in --prefix=/opt/alt/php-fpm85/usr --with-config-file-path=/opt/alt/php-fpm85/usr/php \
@@ -85,7 +85,7 @@ section() {
 @test "el9: prohibited and obsolete configure options are absent" {
     local forbidden='--with-external-pcre' # policy-allow: CPB013 the test asserts its absence
     plan_8514
-    run section 'Configure arguments (42, one array element each, in order)'
+    run section 'Configure arguments (44, one array element each, in order)'
     local opt
     for opt in "${forbidden}" --without-pcre-jit --enable-opcache --with-imap --with-imap-ssl \
         --with-kerberos --with-pspell --with-zlib-dir --enable-zts --enable-maintainer-zts; do
@@ -103,7 +103,7 @@ section() {
     local list="${BATS_TEST_DIRNAME}/../fixtures/php-8.5.14-configure-options.txt" name other
     plan_8514
     assert_success
-    run section 'Configure arguments (42, one array element each, in order)'
+    run section 'Configure arguments (44, one array element each, in order)'
     assert_success
     while read -r _ name; do
         name="${name%%=*}"
@@ -184,4 +184,96 @@ section() {
     run --separate-stderr unshare -rn "${BUILD_SH}" plan 8.5.14
     assert_success
     assert_equal "${output}" "${outside}"
+}
+
+# --- PostgreSQL (operator requirement, Prompt 03A) and MySQL ------------------------
+
+# copy_real_profiles: copy the repository profiles to $PROFILES for a
+# negative test; the checkout itself is never modified.
+copy_real_profiles() {
+    PROFILES="${BATS_TEST_TMPDIR}/real-profiles"
+    rm -rf "${PROFILES}"
+    cp -R "${CPB_REPO_ROOT}/profiles" "${PROFILES}"
+    chmod -R o-w "${PROFILES}"
+}
+
+# expect_real_profile_error <message fragment>: the modified copy is rejected
+# with exit 8 before any plan output.
+expect_real_profile_error() {
+    run_fixture_plan 8.5.14
+    assert_failure 8
+    assert_output ''
+    [[ "${stderr}" == *"$1"* ]] || fail "expected stderr to contain: $1"$'\n'"stderr: ${stderr}"
+}
+
+@test "el9: pgsql and pdo_pgsql are required, bundled and mandatory" {
+    plan_8514
+    assert_success
+    run section Extensions
+    assert_line '    pgsql       --with-pgsql'
+    assert_line '    pdo_pgsql   --with-pdo-pgsql'
+    assert_line '  mandatory (approved requirements):'
+    assert_line '    pgsql       approved operator requirement (P03A): PostgreSQL for a planned Laravel application'
+    assert_line '    pdo_pgsql   approved operator requirement (P03A): PostgreSQL for a planned Laravel application'
+    refute_line --regexp '^    (pgsql|pdo_pgsql) +pecl'
+}
+
+@test "el9: both PostgreSQL configure arguments are present exactly once" {
+    plan_8514
+    run section 'Configure arguments (44, one array element each, in order)'
+    assert_success
+    [[ "$(grep -cE '^ +[0-9]+  --with-pgsql$' <<<"${output}")" == 1 ]]
+    [[ "$(grep -cE '^ +[0-9]+  --with-pdo-pgsql$' <<<"${output}")" == 1 ]]
+    refute_output --regexp '--with-(pdo-)?pgsql='
+}
+
+@test "el9: the PostgreSQL client library is represented, without a server or external repository" {
+    plan_8514
+    run section 'Build packages'
+    assert_line --regexp '^    libpq-devel +appstream +need: upstream +V1: not observed$'
+    plan_8514
+    run section 'Runtime dependency strategy'
+    assert_line --regexp '^  libpq +distribution-rpm +appstream +from libpq-devel +client library only'
+    plan_8514
+    refute_output --partial 'postgresql-server'
+    refute_output --partial 'pgdg'
+    refute_output --partial 'initdb'
+    assert_line --regexp '^  O-19 +'
+    assert_line --regexp '^  D-9 +'
+}
+
+@test "el9: MySQL support is unchanged" {
+    plan_8514
+    run section 'Configure arguments (44, one array element each, in order)'
+    assert_line '  38  --with-mysqli'
+    assert_line '  39  --with-pdo-mysql=mysqlnd'
+    assert_line '  40  --with-mysql-sock=/var/lib/mysql/mysql.sock'
+    plan_8514
+    run section Extensions
+    assert_line '    mysqli      --with-mysqli'
+    assert_line '    pdo_mysql   --with-pdo-mysql'
+    assert_line '    mysqli      existing MySQL support is kept (P03A)'
+    assert_line '    pdo_mysql   existing MySQL support is kept (P03A)'
+}
+
+@test "el9: missing mandatory PostgreSQL or MySQL configuration is rejected" {
+    copy_real_profiles
+    sed -i '/^    --with-pgsql$/d' "${PROFILES}/php/8.5.sh"
+    expect_real_profile_error 'bundled extension pgsql needs configure option --with-pgsql'
+
+    copy_real_profiles
+    sed -i '/^    "pgsql|bundled|/d' "${PROFILES}/php/8.5.sh"
+    expect_real_profile_error 'mandatory extension pgsql is not declared in PHP_EXTENSIONS'
+
+    copy_real_profiles
+    sed -i 's/^    "pdo_pgsql|bundled|required|/    "pdo_pgsql|bundled|optional|/' "${PROFILES}/php/8.5.sh"
+    expect_real_profile_error 'mandatory extension pdo_pgsql must be required, not optional'
+
+    copy_real_profiles
+    sed -i 's/^    --with-pdo-pgsql$/    --with-pdo-pgsql\n    --with-pdo-pgsql/' "${PROFILES}/php/8.5.sh"
+    expect_real_profile_error 'conflicting configure options --with-pdo-pgsql and --with-pdo-pgsql'
+
+    copy_real_profiles
+    sed -i '/^    "mysqli|bundled|/d' "${PROFILES}/php/8.5.sh"
+    expect_real_profile_error 'mandatory extension mysqli is not declared in PHP_EXTENSIONS'
 }
