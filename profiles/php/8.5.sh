@@ -157,5 +157,5 @@ PHP_OPEN_ITEMS=(
     "D-6|pending|options match the 8.5.14 configure script text; P05 confirms with configure --help"
     "D-8|pending|--with-fpm-systemd: generated unit and Type=notify verified in P05"
     "D-9|pending|configure must find libpq through pkg-config (libpq >= 10); its pg_config fallback searches /usr/local (P05 checks config.log)"
-    "O-10|observation|compiled-in MySQL socket /var/lib/mysql/mysql.sock exists on target servers"
+    "O-10|confirmed|compiled-in MySQL socket /var/lib/mysql/mysql.sock exists on the test server as a Unix socket owned by the mysql account; --with-mysql-sock is kept; its ownership and permissions are never changed by the builder and not assumed; mysqli and pdo_mysql connectivity is tested functionally"
 )

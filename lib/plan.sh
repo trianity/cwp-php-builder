@@ -191,6 +191,23 @@ _cpb_plan_observations() {
     printf '  an observation is not a verified prerequisite; the check command re-checks every package\n\n'
 }
 
+# Approved dependency assurance decisions (docs/architecture/standalone-builder.md
+# section 5.5). Every declared runtime library is checked in four phases.
+_cpb_plan_assurance() {
+    local record
+    local -a names=()
+    for record in "${CPB_RUNTIME[@]}"; do names+=("${record%%|*}"); done
+    printf 'Dependency assurance (approved: D-PCRE-01 to D-PCRE-05)\n'
+    _cpb_kv 'PHP PCRE2' 'bundled, JIT required; external PCRE2 selection rejected; a transitive system PCRE2 is classified separately (D-PCRE-01)'
+    _cpb_kv 'host state' 'vendor and system PCRE2, the linker configuration, vendor symlinks, unrelated headers, vendor libraries and the panel PHP are never modified; vendor repair and build hooks never run (D-PCRE-02)'
+    _cpb_kv isolation 'sanitized environment plus controlled header, pkg-config, configure, link and runtime resolution; mechanism pending (D-11, P05) (D-PCRE-03)'
+    _cpb_kv 'four-phase checks' "${names[*]:-none} (D-PCRE-04)"
+    _cpb_kv compatibility 'per dependency: provenance and capabilities, not exact patch equality (D-PCRE-04)'
+    _cpb_kv 'finding classes' 'host inconsistency, unrelated vendor dependency, unexpected candidate dependency, unverified required dependency, confirmed candidate incompatibility (D-PCRE-05)'
+    _cpb_kv enforcement 'host findings are reported; a candidate is blocked by its own violations or when isolation, provenance or compatibility cannot be established (D-PCRE-05)'
+    printf '\n'
+}
+
 _cpb_plan_runtime() {
     local record name strategy repo pkg note private=0 pending=0
     local -a bundled=()
@@ -247,6 +264,8 @@ _cpb_plan_locations() {
     _cpb_kv filesystems 'inspected by check (P04) at the nearest existing parent of a missing path, never assumed: mount identity, type, free space and inodes, read-only, noexec, quotas, SELinux, parent ownership and permissions, symlink safety'
     _cpb_kv storage 'peak need computed per filesystem by check (P04), shared mounts counted once'
     _cpb_kv activation 'candidate and previous trees stay on the filesystem of the live prefix; rename only, never a cross-filesystem copy'
+    _cpb_kv 'pre-operation state' 'recorded before every operation; never promoted to last known good'
+    _cpb_kv 'last known good' 'a validated, activated build id with its verification evidence; rollback results are verified, incomplete recovery is reported'
     printf '\n'
 }
 
@@ -256,6 +275,7 @@ _cpb_plan_build_environment() {
     _cpb_kv 'compiler flags' 'CFLAGS=-O2 -g0, LDFLAGS empty (architecture 5.1; reviewed in P05)'
     _cpb_kv 'inherited flags' 'none: compiler, linker and pkg-config variables of the caller are not passed'
     _cpb_kv pkg-config 'PKG_CONFIG_PATH and PKG_CONFIG_LIBDIR unset; system directories only; the /usr/local trees, including a private OpenSSL, are never searched'
+    _cpb_kv phpize "<staging root>$(cpb_get PHP_PREFIX)/bin/phpize and php-config of the staged target, by absolute path; never an unqualified or global phpize or php-config"
     _cpb_kv 'dependency phases' 'metadata (pkg-config), compiler header, link input, runtime library; each compared with the expected provider, root and version (P04-P06)'
     _cpb_kv provenance 'canonical paths and package ownership, never file names or SONAMEs alone; pkg-config is not trusted alone; fail closed'
     _cpb_kv 'search paths' 'compiler and linker built-in search paths are discovered, never assumed cleared by env -i; host-wide configuration is never changed'
@@ -408,6 +428,7 @@ cpb_plan_render() {
     _cpb_plan_packages
     _cpb_plan_observations
     _cpb_plan_runtime
+    _cpb_plan_assurance
     _cpb_plan_locations
     _cpb_plan_build_environment
     _cpb_plan_configure

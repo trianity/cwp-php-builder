@@ -489,7 +489,6 @@ expect_real_profile_error() {
     plan_8514
     run section 'Outstanding observations'
     refute_line --regexp '^  O-21 '
-    assert_line --regexp '^  O-10 +compiled-in MySQL socket'
     run grep -E 'php71/sbin' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
     assert_failure
 }
@@ -497,7 +496,9 @@ expect_real_profile_error() {
 @test "el9: O-22 records a fresh CWP and inherited INI files as evidence, not origin" {
     plan_8514
     run section 'Confirmed observations'
-    assert_line --regexp '^  O-22 +fresh CWP before any PHP selector run: .*a first installation is supported.*prebuild INI directory.*neither origin nor loaded modules are inferred from INI files'
+    assert_line --regexp '^  O-22 +fresh CWP before any PHP selector run: /opt/alt absent; a global PHP \(8\.3 series\) with CLI, CGI, phpdbg, lsphp, phpize and php-config in the /usr/local bin directory, /usr/bin/php linking to it, and its configuration under another prefix without a bin directory.*a first installation is supported.*prebuild INI directory.*neither origin nor loaded modules are inferred from INI files'
+    run grep -E 'without a global PHP binary' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
+    assert_failure
     run grep -E 'cdn|CDN' "${CPB_REPO_ROOT}/profiles/os/el9.sh" "${CPB_REPO_ROOT}/profiles/php/8.5.sh"
     assert_failure
 }
@@ -526,5 +527,40 @@ expect_real_profile_error() {
     run section 'Confirmed observations'
     assert_line --regexp '^  O-25 +production EL9 host: .*pkg-config, the compiler header, the link input and the runtime library came from different PCRE2 builds.*compiled and ran.*environment sanitization alone does not isolate dependencies'
     run grep -iE 'sandeep' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
+    assert_failure
+}
+
+@test "el9: libcurl is a verified runtime dependency and D-11 records the isolation mechanism" {
+    plan_8514
+    run section 'Dependency assurance (approved: D-PCRE-01 to D-PCRE-05)'
+    assert_line --regexp '^  four-phase checks: +openssl-libs .*libcurl.* krb5-libs \(D-PCRE-04\)$'
+    plan_8514
+    run section 'Runtime dependency strategy'
+    assert_line --regexp '^  libcurl +distribution-rpm +baseos +from libcurl-devel '
+    plan_8514
+    run section 'Pending decisions (a documented default applies)'
+    assert_line --regexp '^  D-11 +build isolation mechanism.*no mandatory container without a separate decision'
+}
+
+@test "el9: production PCRE2 evidence is consolidated and anonymized" {
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-24 +.*rpm -V clean on a fresh install'
+    assert_line --regexp '^  O-26 +production EL9 host: rpm -V cwp-php-libs reports changed PCRE2 symlink targets.*four PCRE2 generations.*Unable to start pcre module.*cause not established'
+    run grep -iE 'sandeep|2026-12-20|14:2[0-9]:' "${CPB_REPO_ROOT}/profiles/os/el9.sh"
+    assert_failure
+}
+
+@test "el9: O-10 confirms the compiled-in MySQL socket without hard-coded permissions" {
+    plan_8514
+    run section 'Confirmed observations'
+    assert_line --regexp '^  O-10 +compiled-in MySQL socket /var/lib/mysql/mysql.sock exists on the test server as a Unix socket owned by the mysql account.*never changed by the builder.*mysqli and pdo_mysql connectivity is tested functionally'
+    plan_8514
+    run section 'Outstanding observations'
+    refute_line --regexp '^  O-10 '
+    plan_8514
+    run section 'Configure arguments (44, one array element each, in order)'
+    assert_line --regexp '^ +[0-9]+  --with-mysql-sock=/var/lib/mysql/mysql.sock$'
+    run grep -E '0777|\b777\b' "${CPB_REPO_ROOT}/profiles/php/8.5.sh"
     assert_failure
 }
