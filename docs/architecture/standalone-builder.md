@@ -1,6 +1,6 @@
 # Standalone builder: proposed architecture
 
-Status: **proposal** for review. Nothing here is implemented yet. Evidence tags and finding IDs (F-xx) are defined in [repository-audit.md](repository-audit.md); contracts in [cwp-compatibility.md](cwp-compatibility.md); dependencies in [dependency-map.md](dependency-map.md).
+Status: **proposal** for review. Implemented so far: resolve and `plan` (P03; profile contract in [profiles.md](profiles.md), dependency decisions in [dependency-strategy.md](dependency-strategy.md)). Sections 11–14 (production upgrade lifecycle, application process coordination, crash recovery, independent build and activation) were approved by the operator in Prompt 03A and are design only. Evidence tags and finding IDs (F-xx) are defined in [repository-audit.md](repository-audit.md); contracts in [cwp-compatibility.md](cwp-compatibility.md); dependencies in [dependency-map.md](dependency-map.md).
 
 ## 1. Goals and non-goals
 
@@ -18,29 +18,52 @@ Non-goals: managing Redis/Memcached servers, installing Monit, changing CWP appl
 ## 2. Command-line interface
 
 ```text
-./build.sh [options] <command> <version>
+./build.sh [options] <command> [<argument>]
 
 Commands
-  plan      <8.5.14>   Resolve profile, print every action, change nothing
-  check     <8.5.14>   Read-only preflight: OS, arch, root, lock, repos, packages, disk, RAM, CWP contracts
-  fetch     <8.5.14>   Download and verify sources into the cache
-  build     <8.5.14>   check + fetch + compile PHP and extensions into a staging tree + stage tests
-  install   <8.5.14>   build + activate + verify + integrate (default command)
-  verify    <8.5>      Run the post-install test suite against the live installation
-  rollback  <8.5>      Swap back to the previous installation and verify
-  status    <8.5>      Print manifest of the live and previous installations
+  plan      <8.5.14>     Resolve profiles, print every action, change nothing      (P03, implemented)
+  check     <8.5.14>     Read-only preflight: OS, arch, root, lock, repos, packages, disk, RAM, CWP contracts
+  fetch     <8.5.14>     Download and verify sources into the cache
+  build     <8.5.14>     check + fetch + compile + stage + extensions + stage tests + candidate preparation
+                         and candidate tests; records a build artifact and prints its build id.
+                         The live installation is not touched.
+  activate  <build-id>   Activate one validated build in a maintenance window (section 11)
+  install   <8.5.14>     build, then activate that build (convenience for a first install)
+  verify    <8.5>        Run the post-install test suite against the live installation
+  rollback  <8.5>        Return to the previous installation, verify it, restore applications
+  status    <8.5>        Live, previous and prepared builds; pending journal state
+  recover                Resume or roll back an interrupted operation from its journal (section 13)
 
 Options
+  --os ID            Target OS profile (default: the only one the support matrix lists)   (P03)
+  --profile-dir DIR  Use another profile tree; tests only, needs CPB_TEST_ALLOW_PROFILE_DIR=1, refused for root (P03)
   --jobs N           Override parallel compile jobs
   --force            Rebuild even if the live manifest matches
   --keep-work        Keep the workspace after success
-  --profile-dir DIR  Use alternative profiles (tests only)
   --debug            Enable xtrace into the log file only
 
 ./build.sh 8.5.14   ≡   ./build.sh install 8.5.14
 ```
 
-Exit codes: `0` success / no-op, `1` usage, `2` preflight failed (nothing changed), `3` build failed (nothing live changed), `4` activation failed and rolled back, `5` rollback failed (operator action needed), `6` lock busy.
+A version string alone does not identify a build: two builds of 8.5.14 can differ in profile, extension pins or builder commit. `activate` therefore takes the build id that `build` printed (section 14).
+
+Exit codes:
+
+| Code | Meaning | Since |
+| --- | --- | --- |
+| `0` | success, or verified no-op | P01 design |
+| `1` | usage error, or a command that is not available yet | P01 design, P03 |
+| `2` | preflight failed; nothing changed | P01 design |
+| `3` | build failed; nothing live changed | P01 design |
+| `4` | activation did not complete; the previous installation is active and verified, applications restored (rolled back, or aborted before the service stop) | P01 design, refined by P03A |
+| `5` | rollback failed; operator action needed | P01 design |
+| `6` | lock busy | P01 design |
+| `7` | version or target not resolvable | P03 |
+| `8` | invalid profile data | P03 |
+| `9` | application recovery failed: PHP is in a verified state, but a suspended worker, timer, scheduled job or monitor could not be restored | proposed, P03A |
+| `10` | manual intervention required: an unfinished journal or an unknown state was found; nothing was changed by this run | proposed, P03A |
+
+Departures from the first proposal, made in P03: profiles are parsed, never sourced ([profiles.md §2](profiles.md#2-trust-boundary)); `--os` added; exit codes 7 and 8 added. Made in P03A: `activate`, `recover` and build ids added; exit codes 9 and 10 proposed.
 
 ## 3. Repository layout
 
@@ -77,7 +100,7 @@ builders/, hooks/                unchanged historical reference material; never 
 docs/
 ```
 
-Profiles are Bash files containing only variable assignments. They are owned by the repository, ShellCheck-linted, and validated after loading (required keys, value formats, no unknown keys). Hooks from CWP are never sourced.
+Profiles are Bash-syntax files containing only literal assignments. They are owned by the repository, ShellCheck-linted, and **parsed, never sourced** (P03 departure from this proposal): a strict parser accepts only literal values and rejects unknown keys, duplicates, expansions and commands. Contract: [profiles.md](profiles.md). Hooks from CWP are never sourced.
 
 ## 4. Server-side layout
 
@@ -86,15 +109,18 @@ Profiles are Bash files containing only variable assignments. They are owned by 
   lock                                         flock target
   cache/<sha256>                               verified downloads, content-addressed
   work/<run-id>/{src,build,stage,ext}          isolated workspace, deleted on success
+  builds/<build-id>/                           artifact manifest of a validated build (section 14)
+  journal/<operation-id>                       durable operation journal (section 13)
   manifests/php-fpm85/{live,previous}          key=value manifest of each installation
   backups/php-fpm85/<run-id>/                  copies of shared config files before change
   logs/<run-id>.log                            full log; xtrace only with --debug
 /opt/alt/php-fpm85/usr                         live installation (CWP contract path)
-/opt/alt/php-fpm85/usr.new-<run-id>            candidate, same filesystem
-/opt/alt/php-fpm85/usr.prev-<run-id>           previous installation, kept for rollback (N=1, configurable)
+/opt/alt/php-fpm85/usr.new-<build-id>          prepared candidate, same filesystem
+/opt/alt/php-fpm85/usr.prev-<operation-id>     previous installation, kept for rollback (N=1, configurable)
+/opt/alt/php-fpm85/usr.failed-<operation-id>   failed candidate, kept for diagnosis
 ```
 
-The workspace lives under `/var/lib`, not `/tmp`, to avoid `noexec` mounts and tmpfs size limits (O-18).
+The workspace lives under `/var/lib`, not `/tmp`, to avoid `noexec` mounts and tmpfs size limits (O-18). The alternative `/usr/local/src/cwp-php-builder` was evaluated in P03 and not adopted ([dependency-strategy.md §7](dependency-strategy.md#7-workspace-location-q-09), Q-09).
 
 ## 5. Execution phases
 
@@ -110,20 +136,17 @@ stateDiagram-v2
     stage_install --> extensions
     extensions --> stage_verify
     stage_verify --> render
-    render --> candidate_test
-    candidate_test --> activate
-    activate --> live_verify
-    live_verify --> integrate
-    integrate --> cleanup
-    cleanup --> [*]
-    live_verify --> rollback: any failure
-    activate --> rollback: any failure
-    rollback --> [*]
+    render --> candidate
+    candidate --> candidate_test
+    candidate_test --> artifact
+    artifact --> cleanup
+    cleanup --> [*]: build id printed
     preflight --> [*]: fail, nothing changed
     stage_verify --> [*]: fail, live untouched
+    candidate_test --> [*]: fail, live untouched
 ```
 
-Each phase is a black box with a contract. "Live untouched" means `/opt/alt/php-fpm85/usr`, the unit, CSF and Monit files and all services are unchanged.
+These are the phases of `build`. Since P03A the build ends with a validated, identified candidate; activation is a separate operation with its own lifecycle (section 11). Each phase is a black box with a contract. "Live untouched" means `/opt/alt/php-fpm85/usr`, the unit, CSF and Monit files and all services are unchanged.
 
 | Phase | Inputs | Preconditions | Outputs / postconditions | Fails when | Side effects | Recovery |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -137,11 +160,11 @@ Each phase is a black box with a contract. "Live untouched" means `/opt/alt/php-
 | extensions | staged PHP, ext profiles | stage_install passed | `.so` in staged extension dir; each loads with `php -n -d extension=` | build or load failure of a **required** extension | workspace only | rerun |
 | stage_verify | staged tree | extensions passed | stage test report (AC subset) | any stage test fails | none | fix and rerun |
 | render | templates, live config, manifests | stage_verify passed | candidate `usr.new-<id>` = staged tree + preserved live state + rendered config | merge conflict that needs a human | candidate directory | delete candidate |
-| candidate_test | candidate | render passed | `php-fpm -t -y <candidate conf>` and `php -c <candidate ini> -m` pass | config test fails | none | delete candidate |
-| activate | candidate, live | candidate_test passed | `usr` = candidate, `usr.prev-<id>` = old; unit updated; daemon-reload; `php-fpm85` restarted | rename/restart error | **live changed** | automatic rollback |
-| live_verify | live | activate passed | live test report (sockets answer, CLI ok, panel PHP ok) | any check fails | none | automatic rollback |
-| integrate | live | live_verify passed | `csf.pignore` entries; Monit file if Monit present | config validation fails | CSF reload only if file changed; `monit -t` before reload | revert the single file from backup |
-| cleanup | run | success | workspace removed (unless `--keep-work`), old `usr.prev-*` beyond retention removed, manifest written | — | — | — |
+| candidate_test | candidate | render passed | `php-fpm -t -y <candidate conf>` and `php -c <candidate ini> -m` pass; an isolated temporary FPM instance on a private socket answers real FastCGI requests (section 11, step 9) | config test or FastCGI check fails | temporary process, stopped afterwards | keep candidate as failed for diagnosis |
+| artifact | candidate | candidate_test passed | `builds/<build-id>/manifest` with artifact and configuration identity (section 14) | write error | manifest | rerun |
+| cleanup | run | artifact written | workspace removed (unless `--keep-work`); candidate and artifact kept | — | — | — |
+
+Activation, live verification, integration and retention are steps of the activation lifecycle (section 11).
 
 ### 5.1 Compilation isolation
 
@@ -159,10 +182,10 @@ The staged `phpize` and `php-config` contain the final prefix. `ext.sh` creates 
 1. Assemble `usr.new-<id>` from the staged tree on the same filesystem as `usr`.
 2. Copy preserved state from live into the candidate: `etc/php-fpm.d/users/`, `php/php.ini` (per merge policy), non-builder files in `php/php.d/`, any unknown files in `etc/php-fpm.d/`. Directories `var/sockets`, `var/log`, `var/run` are created empty with the live owner and mode.
 3. `candidate_test`.
-4. Under the lock: re-copy `etc/php-fpm.d/users/` if its tree changed since step 2 (CWP may write concurrently), then `mv usr usr.prev-<id> && mv usr.new-<id> usr`, `systemctl daemon-reload` if the unit changed, `systemctl restart php-fpm85`.
-5. `live_verify`. On failure: `mv usr usr.failed-<id> && mv usr.prev-<id> usr`, restore backed-up shared files, restart, verify again, exit 4.
+4. Under the lock and the journal (section 13): re-copy `etc/php-fpm.d/users/` if its tree changed since step 2 (CWP may write concurrently), stop `php-fpm85` gracefully, then `mv usr usr.prev-<id> && mv usr.new-<id> usr`, `systemctl daemon-reload` if the unit changed, start `php-fpm85`.
+5. `live_verify`. On failure: `mv usr usr.failed-<id> && mv usr.prev-<id> usr`, restore backed-up shared files, start, verify again, exit 4.
 
-The service interruption equals one FPM restart, the same as today. Running FPM workers keep their open sockets until the restart [A]; the brief window in which socket paths point into the renamed tree is covered by the immediate restart and measured in the upgrade test (AC-26).
+The FastCGI interruption is the time from the graceful stop to the first successful FastCGI response of the new service. It is measured separately from build time and worker drain time and must stay within 10 seconds (AC-26, AC-41). Running FPM workers keep their open sockets until the restart [A]; the brief window in which socket paths point into the renamed tree is covered by the immediate restart and measured in the upgrade test (AC-26).
 
 ### 5.4 Configuration merge policy
 
@@ -210,8 +233,10 @@ flowchart LR
     A[Failure before activate] --> A1[Live untouched. Delete candidate. Keep workspace for diagnosis. Exit 2 or 3]
     B[Failure during activate or live_verify] --> B1[Automatic swap back + restore shared files + restart + verify. Exit 4]
     B1 -->|swap back fails| C[Exit 5. Log exact manual commands. Lock released]
-    D[Crash or power loss mid-run] --> D1[Next run preflight finds usr.new-* or missing usr and refuses with recovery instructions]
+    D[Crash or power loss mid-run] --> D1[Next run finds an unfinished journal, refuses with exit 10, recover decides from the journal]
 ```
+
+The complete recovery model is in section 13.
 
 ## 10. Open decisions
 
@@ -227,3 +252,136 @@ These need an operator decision; each has a recommended default.
 | Q-06 | Where the builder lives on servers | Git checkout at a tagged commit, e.g. `/opt/cwp-php-builder`, never under `/usr/local/src` |
 | Q-07 | Is PSpell part of the milestone profile? | Yes, as in the current 8.5 selection |
 | Q-08 | Keep `exe:…/usr/bin/php` in `csf.pignore` in addition to CWP's `php-fpm` entry? | Yes (current operator practice) |
+| Q-09 | Workspace location | `/var/lib/cwp-php-builder/work` (P03 evaluation, [dependency-strategy.md §7](dependency-strategy.md#7-workspace-location-q-09)); confirm with O-18 |
+| Q-10 | Which RPM-owned and builder-owned files does the CWP Security Audit report? | Measure on the test server after a build; never hide alerts ([dependency-strategy.md §5](dependency-strategy.md#5-cwp-security-audit)) |
+| Q-11 | Activation policy for unknown processes that use the target PHP (section 12) | `abort`: report them and do not activate |
+| Q-12 | Default drain timeout per integration | 120 s for queue workers, 300 s for Horizon; every value configurable and bounded |
+| Q-13 | Number of prepared builds and failed candidates kept | 2 prepared, all failed candidates until the operator removes them |
+| Q-14 | Exit codes 9 and 10 (section 2) | Adopt as proposed |
+
+## 11. Production upgrade lifecycle
+
+Approved by the operator in Prompt 03A. Design only; implemented in P10 (build side) and P11A–P11C (activation side). Build and activation are independent operations: steps 4–10 run in `build`, possibly during the day; steps 1–3 and 11–25 run in `activate <build-id>` during a maintenance window. Every step of `activate` is written to the operation journal before and after it runs (section 13).
+
+| # | Step | Operation | On failure | Recovery path |
+| --- | --- | --- | --- | --- |
+| 1 | Acquire exclusive operation lock | build, activate | lock busy | exit 6, nothing changed |
+| 2 | Inventory the existing PHP installation and service state | build, activate | unreadable or unexpected state | exit 2 or 10, nothing changed |
+| 3 | Record configuration hashes, permissions and ownership | build, activate | write error | exit 2, nothing changed |
+| 4 | Build independently of the running installation | build | compile or extension error | exit 3; workspace kept for diagnosis |
+| 5 | Install into an isolated staging directory | build | install error | exit 3 |
+| 6 | Prepare the activation candidate on the target filesystem | build | copy or space error | exit 3; partial candidate marked failed |
+| 7 | Preserve existing configuration and user pools in the candidate | build | merge conflict needing a human | exit 3; report the file |
+| 8 | Validate CLI, extensions and dynamic library resolution | build | any check fails | exit 3; candidate kept as failed |
+| 9 | Start an isolated temporary FPM instance (private socket, no CWP pools, stopped afterwards) | build | does not start | exit 3 |
+| 10 | Execute real FastCGI functional checks against it | build | any check fails | exit 3; artifact not written |
+| 11 | Recheck live configuration for concurrent changes since step 3 | activate | user pools or shared files changed | refresh preserved files into the candidate and re-run steps 8–10, or abort with exit 4 (nothing stopped yet) |
+| 12 | Suspend affected scheduled job launches | activate | integration cannot suspend | resume what was suspended; exit 4 (aborted before stop) |
+| 13 | Gracefully drain affected application workers, bounded timeout | activate | timeout or failure | resume everything; exit 4 (aborted before stop) |
+| 14 | Coordinate affected process supervisors and monitoring | activate | cannot pause monitoring | resume everything; exit 4 |
+| 15 | Gracefully stop the target FPM service | activate | stop fails or times out | start it again if needed, resume everything; exit 4 |
+| 16 | Activate the prepared installation by directory swap | activate | rename fails | journal says which rename completed; restore the previous tree; start; exit 4 |
+| 17 | Restore required permissions and SELinux contexts | activate | error | roll back (steps R1–R5 below) |
+| 18 | Start the new FPM service | activate | start fails | roll back |
+| 19 | Verify all expected pools, sockets and FastCGI responses | activate | any pool, socket or response missing | roll back |
+| 20 | Verify CLI functionality and panel PHP independence | activate | failure | roll back |
+| 21 | Restore previously active workers and scheduled jobs | activate | a worker or timer does not return | PHP stays; exit 9 with the exact list and commands |
+| 22 | Restore monitoring | activate | monitor reload fails | exit 9 |
+| 23 | Perform final health checks | activate | failure | roll back if PHP-related, otherwise exit 9 |
+| 24 | Retain the previous installation for rollback | activate | — | never deleted automatically |
+| 25 | Produce a complete operation report | build, activate | write error | report printed to the log and stdout |
+
+Rollback after step 15 (R1–R5): stop the new service if running; rename `usr` to `usr.failed-<operation-id>` and `usr.prev-<operation-id>` back to `usr`; restore backed-up shared files and permissions; start the service and verify pools, sockets, FastCGI and CLI; restore the applications and monitoring that were active before. Success gives exit 4; a failure in R1–R4 gives exit 5; a failure in R5 alone gives exit 9.
+
+## 12. Application process coordination
+
+Long-running PHP workers keep the old binary and its extensions loaded, and scheduled jobs can start during the swap. Coordination is limited to the processes that use the **target** PHP installation, and only to integrations the operator has configured.
+
+### 12.1 Integrations
+
+| Integration | Detects affected processes by | Suspend | Drain | Restore |
+| --- | --- | --- | --- | --- |
+| Supervisor programs | configured program names | `supervisorctl stop` of the named programs, after recording their state | the stop waits for `stopwaitsecs` | `supervisorctl start` of the programs that were running |
+| systemd worker services | configured unit names | record `ActiveState`; prevent restarts during activation | `systemctl stop` with the unit's own timeout | start only units that were active |
+| systemd timers | configured timer names | `systemctl stop <timer>` (the timer, not the service it starts) | wait for a running service instance to finish, bounded | start the timers that were active |
+| Laravel queue workers | supervisor or systemd entries above, plus `php artisan queue:restart` where configured | as above | workers finish the current job | as above |
+| Laravel Horizon | configured supervisor or systemd entry | `php artisan horizon:pause` then `horizon:terminate` | Horizon waits for running jobs | start the entry; `horizon:continue` if it was paused before by the builder only |
+| Laravel scheduler | configured cron line or systemd timer | suspend the launcher (timer, or a builder-managed guard file read by the configured wrapper) | wait for running `schedule:run` instances of the target PHP | resume the launcher |
+| Symfony Messenger | supervisor or systemd entries | as above, with `messenger:stop-workers` where configured | as above | as above |
+| Mautic consumers | supervisor, systemd or cron entries | as above | as above | as above |
+| Cron-launched PHP processes | configured cron entries that call the target PHP | per-entry guard file checked by a configured wrapper; the cron daemon is never stopped | wait for running instances, bounded | remove the guard |
+| Monit | `/etc/monit.d/php-fpm85` and configured checks, only if Monit is installed | `monit unmonitor` for the affected checks | — | `monit monitor` for checks that were monitored |
+
+### 12.2 Rules
+
+- Every integration is explicitly configured per server; nothing is assumed from another server. The configuration names programs, units, timers, cron entries and accounts symbolically; no production path or account name is part of the repository.
+- Only processes of the target PHP installation are touched. Other PHP versions, the CWP panel PHP, the global cron daemon and unrelated services (web server, database, mail, firewall) are never stopped or restarted.
+- The original running or stopped state is recorded in the journal before anything is suspended and is the only basis for restoring it.
+- Replacement workers must not start during activation: supervisors are stopped, not merely signalled, and systemd restarts are blocked for the window.
+- Drains are graceful and bounded by a configured timeout per integration (Q-12). If a drain does not finish in time, activation aborts before the service stop, everything suspended is restored, and the run exits 4.
+- Scheduled jobs are suspended at the launcher and resumed after activation, so that no run is duplicated; missed runs are reported, not replayed automatically.
+- No PHP process is killed indiscriminately (no `pkill php`).
+- After the integrations are suspended, the builder lists processes still running from the target prefix. Unknown processes are reported and handled by an explicit activation policy (Q-11): `abort` (default), `wait` (bounded), or `proceed` (only when the operator passes an explicit option for that run).
+- A failure before the service stop restores every suspended process. A failure after it follows the rollback path of section 11 and then restores them.
+
+## 13. Operation journal and crash recovery
+
+Every `activate`, `rollback` and `recover` writes a journal under `/var/lib/cwp-php-builder/journal/<operation-id>`: one append-only record per state change, written and `fsync`ed before the action it announces, then confirmed after it. It records the build id, the previous tree, the recorded hashes, the suspended integrations with their original state, and every completed rename.
+
+### 13.1 Durable activation states
+
+```mermaid
+stateDiagram-v2
+    [*] --> locked
+    locked --> inventoried
+    inventoried --> suspended: integrations suspended
+    suspended --> drained
+    drained --> stopped: FPM stopped
+    stopped --> swapped_old: usr renamed to usr.prev
+    swapped_old --> swapped_new: usr.new renamed to usr
+    swapped_new --> started
+    started --> verified
+    verified --> resumed: applications restored
+    resumed --> completed
+    suspended --> resuming_abort: failure before stop
+    drained --> resuming_abort
+    resuming_abort --> aborted
+    stopped --> rolling_back: failure
+    swapped_old --> rolling_back
+    swapped_new --> rolling_back
+    started --> rolling_back
+    rolling_back --> rolled_back
+    rolling_back --> rollback_failed
+    resumed --> app_recovery_failed: restore incomplete
+```
+
+### 13.2 Recovery decisions
+
+`recover` reads the last confirmed state and the filesystem, and acts only when both agree; otherwise it stops with exit 10 and prints what it found.
+
+| Interruption | Last confirmed state | Filesystem | Recovery decision |
+| --- | --- | --- | --- |
+| SSH disconnection, builder killed | any | consistent with the state | continue from the next step if the run was before `stopped`, by aborting (resume applications); after `stopped`, roll back unless the state is `verified` or later |
+| Interrupted activation between renames | `stopped` or `swapped_old` | `usr` missing, `usr.prev-*` and `usr.new-*` present | rename `usr.prev-*` back to `usr`, start, verify, resume applications |
+| Server reboot | any | FPM may have been started by systemd | treat as an interrupted activation: verify which tree is `usr`; roll back unless `verified` was confirmed |
+| FPM startup failure | `swapped_new` | new tree in place | roll back |
+| Missing sockets | `started` | sockets absent | roll back |
+| Failed FastCGI verification | `started` | — | roll back |
+| Worker restart failure | `verified` | PHP verified | keep PHP; retry restoring the integrations once; exit 9 with the remaining list |
+
+Each recovery operation is idempotent: a rename is attempted only if its source exists and its target does not, a start only if the service is inactive, a resume only for integrations recorded as suspended and not yet resumed. Running `recover` twice gives the same result.
+
+### 13.3 Retention and outcomes
+
+- The last known-good installation is never deleted automatically; older previous trees beyond the retention count are listed for the operator.
+- Failed candidates are kept as `usr.failed-<operation-id>` for diagnosis.
+- A rollback verifies the restored installation (pools, sockets, FastCGI, CLI) and restores the application services that were active before.
+- Outcomes are distinct in the exit code and the report: build failure (3), activation failure with successful rollback or abort (4), rollback failure (5), application recovery failure (9), manual intervention required (10).
+
+## 14. Independent build and activation
+
+- `build` ends with an **artifact**: the candidate tree `usr.new-<build-id>` plus `builds/<build-id>/manifest`. The manifest records the PHP version and archive sha256, the resolved plan hash, the profile file hashes, extension pins, configure arguments, builder commit, OS release, the hash of every file in the candidate, and the **configuration identity**: the hashes of the live configuration files and user pools the candidate preserved.
+- The build id is derived from the manifest content (for example the first 12 hex digits of its sha256), so the same inputs give the same id and a different profile gives a different id.
+- `activate <build-id>` refuses an unknown id, a build whose stage or candidate tests did not pass, a candidate whose file hashes no longer match its manifest, or a build for another prefix. If the live configuration changed since the build (step 11), the preserved files are refreshed and steps 8–10 re-run against the candidate without recompiling.
+- Compilation can therefore run during the day and activation later in a maintenance window, without recompiling.
+- The report states three durations separately: build time, drain time, and FastCGI interruption (stop to first successful FastCGI response). Only the interruption counts towards the 10-second limit of AC-26.

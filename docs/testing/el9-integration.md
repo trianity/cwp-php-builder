@@ -6,7 +6,9 @@ This document covers test levels L5–L7, L9 and the live part of L8 from [accep
 
 - The **operator** restores snapshots and runs every command on the VPS. The assistant prepares scripts and reads results the operator chooses to share; it never connects to the VPS and holds no credentials.
 - Snapshot `03-cwppro-clean-firewall` is the official baseline and is **never modified in place**: every scenario starts with a restore, and destructive scenarios (AC-37) run only on a disposable restore that is discarded afterwards.
-- Test tooling that is not part of the builder (`fcgi` for `cgi-fcgi`, `redis`, `memcached`, `aspell-en`, a test MariaDB user, a test CWP account) is installed by the **harness after** the baseline capture and is listed in the evidence, so it is never mistaken for a builder side effect.
+- Test tooling that is not part of the builder (`fcgi` for `cgi-fcgi`, `redis`, `memcached`, `aspell-en`, a test MariaDB user, a disposable PostgreSQL instance, disposable application workers, a test CWP account) is installed by the **harness after** the baseline capture and is listed in the evidence, so it is never mistaken for a builder side effect.
+- PostgreSQL tests (AC-38) use a disposable instance started by the harness: the distribution `postgresql-server` package installed after the baseline capture, a cluster in a throw-away directory listening on a Unix socket only, a throw-away role and database. It is stopped and removed after the run. No production database or credentials are used. The builder itself never installs a server or initializes a cluster (AC-39).
+- Application coordination tests (AC-44, AC-45) use disposable workers created by the harness: a supervisor program, a systemd service and timer, a cron entry through the configured wrapper, and a minimal Laravel-style queue worker. They run under a test account and are removed afterwards.
 - One diagnostic step at a time. The harness is a set of small scripts, each with one purpose, not one large diagnostic script.
 
 ## 2. Resources
@@ -45,6 +47,8 @@ flowchart TD
 | T7 Incident regression | disposable restore of 03 | plant non-JIT PCRE2 in `/usr/local/lib` + linker entry, run smoke and AC-08 | AC-37 |
 | T8 Optional | 02-clean-cwp | install without CSF configured | integration branches of AC-29/AC-36 |
 | T9 Optional | 01-clean-el9 | `check` must refuse with "CWP not detected" | preflight behaviour |
+| T10 Build now, activate later | after T1 | `build` (record the build id, confirm the live tree is unchanged), change a user pool in the CWP UI, start the disposable workers, then `activate <build-id>` with the sampler running | AC-40…AC-45, AC-47, AC-49, AC-50 |
+| T11 Interrupted activation | disposable restore after T1 | one run per interruption point (§5), then `recover` twice | AC-46, AC-48 |
 
 The first VPS session (V1) is **T0 only**: it answers the P1 observations before any installation code runs on the VPS.
 
@@ -81,6 +85,12 @@ Injection uses switches that exist only for tests (`CPB_TEST_FAIL_AT=<phase>`) p
 | Post-restart failure | `CPB_TEST_FAIL_AT=live_verify` | 4 | Previous tree restored, service active, version unchanged |
 | Kill during activation | `kill -9` between the two renames (test hook pauses there) | n/a | Next run refuses with recovery instructions (exit 2); documented manual recovery works |
 | Concurrent run | Start a second run while the first holds the lock | 6 | No side effects |
+| Drain timeout | Disposable worker that ignores its stop signal, short timeout | 4 | Aborted before the service stop; every suspended integration restored |
+| Worker restart failure | Break the disposable supervisor program after the swap | 9 | New PHP verified and active; report lists the program and the command to restart it |
+| SSH disconnect during activation | Close the session at a test pause point (run under `systemd-run` or `tmux`) | n/a | Journal intact; `recover` completes or rolls back |
+| Reboot during activation | `reboot` at a test pause point after the first rename | n/a | Next run exits 10; `recover` restores a verified installation |
+| Missing socket after start | Test template without one user pool's socket | 4 | Rolled back; failed candidate kept |
+| FPM start failure | `CPB_TEST_FAIL_AT=start` | 4 | Rolled back; failed candidate kept |
 
 ## 6. Order of first VPS sessions
 
@@ -89,12 +99,14 @@ Injection uses switches that exist only for tests (`CPB_TEST_FAIL_AT=<phase>`) p
 | V1 | 03 | T0 baseline answers (O-03 first, then O-01, O-04, O-07, O-06, O-12, O-18) | none (can start now) |
 | V2 | 03 | `plan` and `check` only (read-only phases) | P04 |
 | V3 | 03 | `build` only: staging + stage tests, no activation | P08 |
-| V4 | 03 | T1 full install | P11 |
-| V5 | 03 | T2, T5, T6 | P11 |
-| V6 | 03 + legacy | T3 | P11 |
+| V4 | 03 | T1 full install | P11A |
+| V5 | 03 | T2, T5, T6 | P11A |
+| V6 | 03 + legacy | T3 | P11C |
+| V6a | 03 after T1 | T10 build now, activate later, with disposable workers | P11B |
+| V6b | disposable 03 after T1 | T11 interrupted activation and recovery | P11A |
 | V7 | 03 | T4 matrix | P12 |
 | V8 | disposable 03 | T7 | P12 |
 
 ## 7. Exit criteria for milestone 1
 
-All required criteria in [acceptance-criteria.md](acceptance-criteria.md) pass in sessions V4–V8 with stored evidence, every `diff-state.sh` run reports zero violations, and Q-01 (memcache) has a recorded outcome. This does not by itself establish production readiness; the production rollout plan is a later milestone.
+All required criteria in [acceptance-criteria.md](acceptance-criteria.md) pass in sessions V4–V8, V6a and V6b with stored evidence, every `diff-state.sh` run reports zero violations, and Q-01 (memcache) has a recorded outcome. This does not by itself establish production readiness; the production rollout plan is a later milestone.

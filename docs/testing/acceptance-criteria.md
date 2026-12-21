@@ -15,9 +15,9 @@ Architecture references: [standalone-builder.md](../architecture/standalone-buil
 | L5 | Clean CWP install | VPS from snapshot 03 | `tests/integration/` scripts run by the operator | AC-01…AC-25, AC-27…AC-29, AC-32 |
 | L6 | Upgrade | VPS from snapshot 03 with a CWP-built php-fpm85, and with a previous builder release | same | AC-26, AC-30, AC-33 |
 | L7 | Failure injection | VPS | Environment switches understood only by the test build (`CPB_TEST_FAIL_AT=<phase>`), corrupted cache entries, a broken template | AC-31, AC-34 |
-| L8 | Functional PHP | Stage (L4) and live (L5) | `tests/integration/php/*.php`, each prints `OK <name>` or fails with a reason | AC-04…AC-13, AC-16…AC-19, AC-24, AC-25, AC-27, AC-28 |
+| L8 | Functional PHP | Stage (L4) and live (L5) | `tests/integration/php/*.php`, each prints `OK <name>` or fails with a reason | AC-04…AC-13, AC-16…AC-19, AC-24, AC-25, AC-27, AC-28, AC-38 |
 | L9 | CWP compatibility | VPS | Manual UI steps with a checklist + scripted HTTP checks | AC-20…AC-22, AC-26, AC-29, AC-36 |
-| L10 | Incident regression | L3 and L5 | Dedicated tests | AC-08, AC-09, AC-14, AC-37 |
+| L10 | Incident regression | L3 and L5 | Dedicated tests | AC-08, AC-09, AC-14, AC-37, AC-39 |
 
 ### 1.1 Tool evaluation
 
@@ -105,6 +105,33 @@ Legend: **Req** = required for milestone 1; **Cond** = required if the stated co
 | AC-35 | Diagnostics | Each run produces `logs/<run-id>.log` with phase banners, the resolved plan, the configure line, all external command output and a final status line; no credentials appear | Log inspection; L3 test on log format | L3, L5 |
 | AC-37 | Incident regression | With a deliberately planted non-JIT `libpcre2-8.so.0` in `/usr/local/lib` and `/usr/local/lib` added to the linker path **on a disposable VPS clone only**: the new PHP CLI and FPM still start and AC-08 passes; the test reports whether any transitive library (e.g. `libselinux`) loads the planted copy | L10 scenario on a throw-away clone, never on 03 itself | L10 |
 
+### 2.6 PostgreSQL (operator requirement, Prompt 03A)
+
+Required from the first release. Tests use a disposable PostgreSQL instance started by the integration harness, with a throw-away database and role; no production credentials. MySQL criteria (AC-24) are unchanged.
+
+| ID | Criterion | Pass condition | Verification | Level |
+| --- | --- | --- | --- | --- |
+| AC-38 | PostgreSQL extensions | In CLI and in an FPM request: `extension_loaded('pgsql')` and `extension_loaded('pdo_pgsql')` are true; `PDO::getAvailableDrivers()` contains `pgsql`; `pg_connect` to the disposable instance succeeds; a PDO `pgsql:` connection succeeds; a prepared statement executes with bound parameters (`pg_query_params`, PDO named and positional binding); a transaction commits and another rolls back with the expected row counts; a UTF-8 string (`árvíztűrő tükörfúrógép`) and a JSONB document round-trip unchanged | `tests/integration/php/pgsql.php`, CLI and FastCGI | L8 Stage+Live |
+| AC-39 | libpq runtime linkage | `config.log` shows libpq found through pkg-config; `ldd` of `php` and `php-fpm` resolves `libpq.so.5` to `/usr/lib64` owned by the `libpq` RPM (`rpm -qf`); nothing resolves under `/usr/local`; no PostgreSQL server package was installed by the builder and no cluster was initialized | `ldd` + `rpm -qf`; snapshot diff | L8, L10 |
+
+### 2.7 Upgrade lifecycle and recovery (Prompt 03A)
+
+Design in [standalone-builder.md §11–14](../architecture/standalone-builder.md#11-production-upgrade-lifecycle). AC-26 keeps its 10-second FastCGI interruption limit.
+
+| ID | Criterion | Pass condition | Verification | Level |
+| --- | --- | --- | --- | --- |
+| AC-40 | Independent build and activation | `build` leaves the live tree, unit, user pools and `ActiveEnterTimestamp` of `php-fpm85` unchanged and prints a build id; a later `activate <build-id>` executes no compiler; `activate` refuses a version string, an unknown id, a failed build and a candidate whose hashes differ from its manifest | L3 with fake prefix; L6 hash diff and process accounting | L3, L6 |
+| AC-41 | Interruption measured separately | The operation report lists build time, drain time and FastCGI interruption separately; the interruption (stop to first successful FastCGI response) is ≤ 10 s, measured by the sampler | report + sampler | L6 |
+| AC-42 | Isolated candidate test | Before activation, a temporary FPM instance of the candidate answers FastCGI requests on a private socket; it never binds a CWP socket and is stopped afterwards | L3 fake; L5 `ss -xlp` capture | L3, L5 |
+| AC-43 | Concurrent configuration change | A user pool added or changed between build and activation appears unchanged in the activated tree, and the candidate checks were re-run without recompiling | L3; L6 with a CWP UI change between build and activate | L3, L6 |
+| AC-44 | Application process coordination | For each configured integration (supervisor, systemd worker and timer, Laravel queue and Horizon, scheduler, Symfony Messenger, Mautic consumers, cron wrapper, Monit): the original running or stopped state is restored; no replacement worker starts during activation; drains finish within their bounded timeout; a drain timeout aborts before the service stop and restores everything; no scheduled job runs twice; `crond`, other PHP versions and unrelated services keep their `ActiveEnterTimestamp`; no PHP process is killed by pattern | L3 with fake `supervisorctl`, `systemctl`, `artisan`, `monit`; L6 with disposable workers | L3, L6 |
+| AC-45 | Unknown affected processes | A process running from the target prefix that no integration covers is reported; with policy `abort` activation does not start, with `wait` it waits within the bound, `proceed` needs an explicit option for that run | L3 | L3, L6 |
+| AC-46 | Crash recovery | For each interruption point (SSH disconnect, builder killed, reboot, between the two renames, FPM start failure, missing socket, failed FastCGI check, worker restart failure), `recover` reaches a verified installation and restores the recorded application state; running `recover` twice gives the same result | L3 journal fixtures; L7 on a disposable VPS | L3, L7 |
+| AC-47 | Retention | The last known-good installation is never deleted automatically; failed candidates are kept as `usr.failed-<operation-id>` | L3 | L3, L6 |
+| AC-48 | Outcome classification | Build failure, activation failure with rollback or abort, rollback failure, application recovery failure and manual intervention required end with exit 3, 4, 5, 9 and 10 respectively and are named in the report | L3, L7 matrix | L3, L7 |
+| AC-49 | Permissions and SELinux contexts | After a swap, owners, modes and (if SELinux is enabled, O-15) contexts of the prefix, sockets directory and user pools equal the recorded values | snapshot diff | L5, L6 |
+| AC-50 | Operation report | Each activation writes a report with the build id, every lifecycle step and its duration, suspended and restored integrations, verification results and the final outcome; no credentials appear | L3 format test; L6 inspection | L3, L6 |
+
 ## 3. Evidence
 
 Every VPS run stores, under `tests/results/<date>-<run-id>/` on the operator's machine (not committed if it contains host data):
@@ -112,7 +139,8 @@ Every VPS run stores, under `tests/results/<date>-<run-id>/` on the operator's m
 - builder log, exit code, builder commit, manifest;
 - baseline and post-run snapshots (package list, `rpm -Va`, linker state, file hashes of the watched paths);
 - functional test output (`OK <name>` lines);
-- sampler output for AC-20/AC-26;
+- sampler output for AC-20/AC-26/AC-41;
+- the operation report and journal for AC-44…AC-50;
 - the completed manual checklist for AC-21/AC-22/AC-36.
 
 A criterion is "passed" only with stored evidence from a run on a freshly restored snapshot.
