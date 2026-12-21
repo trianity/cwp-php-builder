@@ -277,11 +277,11 @@ Approved by the operator in Prompt 03A. Design only; implemented in P10 (build s
 | 8 | Validate CLI, extensions and dynamic library resolution | build | any check fails | exit 3; candidate kept as failed |
 | 9 | Start an isolated temporary FPM instance (private socket, no CWP pools, stopped afterwards) | build | does not start | exit 3 |
 | 10 | Execute real FastCGI functional checks against it | build | any check fails | exit 3; artifact not written |
-| 11 | Recheck live configuration for concurrent changes since step 3 | activate | user pools or shared files changed | refresh preserved files into the candidate and re-run steps 8–10, or abort with exit 4 (nothing stopped yet) |
+| 11 | Recheck live configuration and the environment fingerprint (section 17) for concurrent changes since step 3 | activate | user pools or shared files changed | refresh preserved files into the candidate and re-run steps 8–10, or abort with exit 4 (nothing stopped yet) |
 | 12 | Suspend affected scheduled job launches | activate | integration cannot suspend | resume what was suspended; exit 4 (aborted before stop) |
 | 13 | Gracefully drain affected application workers, bounded timeout | activate | timeout or failure | resume everything; exit 4 (aborted before stop) |
 | 14 | Coordinate affected process supervisors and monitoring | activate | cannot pause monitoring | resume everything; exit 4 |
-| 15 | Gracefully stop the target FPM service | activate | stop fails or times out | start it again if needed, resume everything; exit 4 |
+| 15 | Gracefully stop the target FPM service (section 16: `SIGQUIT`, never assumed from the unit) | activate | stop fails or times out | start it again if needed, resume everything; exit 4 |
 | 16 | Activate the prepared installation by directory swap | activate | rename fails | journal says which rename completed; restore the previous tree; start; exit 4 |
 | 17 | Restore required permissions and SELinux contexts | activate | error | roll back (steps R1–R5 below) |
 | 18 | Start the new FPM service | activate | start fails | roll back |
@@ -387,3 +387,46 @@ Each recovery operation is idempotent: a rename is attempted only if its source 
 - `activate <build-id>` refuses an unknown id, a build whose stage or candidate tests did not pass, a candidate whose file hashes no longer match its manifest, or a build for another prefix. If the live configuration changed since the build (step 11), the preserved files are refreshed and steps 8–10 re-run against the candidate without recompiling.
 - Compilation can therefore run during the day and activation later in a maintenance window, without recompiling.
 - The report states three durations separately: build time, drain time, and FastCGI interruption (stop to first successful FastCGI response). Only the interruption counts towards the 10-second limit of AC-26.
+
+## 15. CWP panel PHP: protection and runtime discovery
+
+Evidence (V1, confirmed, O-07 and O-20): the CWP panel runs two systemd services, `cwp-phpfpm.service` and `cwpsrv-phpfpm.service`, from one php-fpm executable under the CWP tree (prefix `php71` on the test server) with two configurations, `--nodaemonize` and `-R`, `Restart=always`, `KillSignal=SIGTERM`, reload by `SIGUSR2`. `cwp-phpfpm` has `OnFailure=cwp-ai-robot@cwp-phpfpm.service`. The binary reports PHP 8.3 with an external PCRE2 10.45 (JIT on) and OpenSSL 3 (headers 3.5.9, runtime 3.5.10). `/proc/<pid>/maps` of both masters shows `libssl` and `libcrypto` from `/usr/lib64` and `libpcre2-8` from the `/usr/local` library directory. Other CWP units were seen: `cwpsrv`, `cwp-hidepid`, `cwp-rspamd-redis`, `cwp-ai-robot@…`. These are observations, not contracts: a CWP update may rename the prefix (for example to `php83`), upgrade the panel PHP or change the units at any time.
+
+Rules:
+
+- **Discovery, not hard-coding.** The builder never hard-codes the panel prefix, version, PIDs or library versions in executable logic and never infers a PHP version from a directory name. It discovers the panel at run time from systemd metadata (unit names are discovery inputs, not proof), `MainPID`, `/proc/<pid>/exe`, the `ExecStart` arguments and the resolved configuration paths, the binary's own `-v` and `-i` output, the loaded configuration, `/proc/<pid>/maps`, and the recovery properties (`Restart`, `OnFailure`). A service is identified by unit identity, executable and configuration path together, so two services sharing one executable are told apart.
+- **Hands off.** Panel FPM services are never managed as application workers, never stopped, restarted or reloaded during an application PHP upgrade, and their unit files, drop-ins and configurations are never modified. The panel PHP installation, the global PCRE2 libraries and their symlink targets, and the dynamic linker configuration are preserved.
+- **Before and after.** `check` and the activation record the panel executables' identities and hashes, the paths, hashes and inode identities of the libraries they map, the linker configuration and the units; afterwards, the same services must run with unchanged `MainPID` and `ActiveEnterTimestamp`, and with no mapped library deleted or replaced (`(deleted)` entries in `maps`, or a changed inode). The panel is verified functionally and independently (AC-20).
+- **External recovery.** `Restart=always` and the AI-Robot `OnFailure` unit can restart a panel service on their own; a restart seen during the operation is reported as an anomaly, not caused or suppressed by the builder.
+- **Process discovery under hidepid.** `cwp-hidepid` may restrict `/proc` for non-root users; discovery runs as root and reports explicitly when process information is not visible instead of concluding that no process exists.
+- **Rspamd's Redis is off limits.** The `cwp-rspamd-redis` instance is never used for tests or coordination; integration tests start their own disposable backend (AC-12).
+
+## 16. Graceful shutdown of the application FPM service
+
+PHP-FPM treats `SIGTERM` and `SIGINT` as an immediate stop and `SIGQUIT` as a graceful stop (workers finish their current request); `SIGUSR2` is a graceful reload. The panel units use `KillSignal=SIGTERM`, so `systemctl stop` on a unit like that does **not** drain requests. For the managed application service (`php-fpm85`), activation therefore:
+
+- discovers the unit's effective `KillSignal`, `KillMode`, `TimeoutStopSec`, `Restart`, `ExecReload` and `OnFailure`, including drop-ins, and never assumes them;
+- stops gracefully: `SIGQUIT` to the master (or a builder drop-in that sets `KillSignal=SIGQUIT`, rendered in P10 and recorded in the manifest), bounded by `process_control_timeout` and `TimeoutStopSec`, then confirms that the master and every worker have exited;
+- prevents an automatic restart from racing the swap: a `Restart=` policy or an `OnFailure=` unit of the application service is accounted for, so that the old tree cannot be started again between stop and rename;
+- records stop and start times for the interruption measurement (AC-41).
+
+## 17. Environment fingerprint and drift
+
+Build and activation may be hours or days apart, and an unattended CWP update can run in between. The build records an **environment fingerprint** in its artifact manifest; `activate` repeats discovery and compares:
+
+| Element | Example of drift | Impact |
+| --- | --- | --- |
+| Panel executable identity and version | `php71` renamed to `php83`, a panel patch upgrade | revalidate panel protections; never restore the old panel files |
+| Installation prefixes | an arbitrary new panel prefix | rediscover; block if the panel cannot be identified |
+| Relevant shared libraries | a changed PCRE2, an updated OpenSSL runtime | re-run the candidate's library resolution checks (AC-14); block if the candidate now resolves differently and cannot be revalidated |
+| Global linker configuration | a new or removed `ld.so.conf.d` entry | re-run resolution checks; block on an unexplained change |
+| Service definitions and drop-ins | a changed panel or application unit | re-read recovery and kill settings (§16); block if the application unit changed incompatibly |
+| Application FPM configuration | user pools changed in the CWP UI | refresh preserved files and re-run the candidate checks (section 11, step 11) |
+| Target filesystem and mount identity | `/opt` remounted or moved | block: the rename guarantee may no longer hold |
+| Relevant package versions | `libc-client`, `libpq` or `openssl-libs` updated | re-run the affected checks |
+
+Changes are classified as harmless (for example new PIDs after an unrelated restart), revalidatable or blocking. Activation proceeds only when every assumption the build relied on is revalidated; otherwise it stops with exit 10 and a report of the differences. The builder never restores a stale panel configuration or library after an independent CWP update. Discovery is implemented in P04; the comparison and revalidation in P11A.
+
+## 18. Service account
+
+`cwpsvc` (O-06, confirmed on the test server) and any other required account or group are resolved through NSS (`getent`) at run time. Numeric UIDs and GIDs are never hard-coded, and the UID is never assumed to equal the GID. Ownership is validated against the resolved identities. The builder never creates or modifies CWP-managed accounts and preserves their properties; if a required account is missing or incompatible, `check` fails with a diagnostic.

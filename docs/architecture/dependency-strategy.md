@@ -174,14 +174,12 @@ O-18 (confirmed, test server only): an XFS root filesystem of about 44 GB with a
 
 ## 9. Outstanding observations
 
-Answered in V1 and recorded as confirmed evidence: O-01, O-03, O-04, O-18, O-19. Still requested one at a time on the disposable EL9 test server (read-only commands in [cwp-compatibility.md §6](cwp-compatibility.md#6-missing-observations)):
+Answered in V1 and recorded as confirmed evidence: O-01, O-03, O-04, O-06, O-07, O-18, O-19, O-20. Still requested one at a time on the disposable EL9 test server (read-only commands in [cwp-compatibility.md §6](cwp-compatibility.md#6-missing-observations)):
 
-1. **O-07**: CWP panel PHP binary, service and linkage; the baseline for the before/after comparison of §10.
-2. **O-06**: `cwpsvc` user and group.
-3. **O-12**: CWP Monit template and whether Monit is installed.
-4. **O-10**: compiled-in MySQL socket.
-5. **O-15**: SELinux mode (relevant for §11 and the swap).
-6. **O-05** on a production server.
+1. **O-12**: CWP Monit template and whether Monit is installed.
+2. **O-10**: compiled-in MySQL socket.
+3. **O-15**: SELinux mode (relevant for §11 and the swap).
+4. **O-05** on a production server.
 
 Also outstanding outside the observation list: the independent fingerprint confirmation for D-1 (§3.2).
 
@@ -192,7 +190,7 @@ O-03 (confirmed) on a fresh EL9 CWP test server:
 - `/etc/ld.so.conf.d/cwp-php-libs.conf` adds the `/usr/local` library directories (`lib` and `lib64`); `/etc/ld.so.conf.d/cwpsecure-tools.conf` adds `/usr/lib`.
 - The dynamic linker cache lists `libpcre2-8.so.0` both from the `/usr/local` library directory and from `/lib64`, and the development link `libpcre2-8.so` only from `/usr/local`. `libssl.so.3` and `libcrypto.so.3` come from `/lib64`.
 
-This confirms that a CWP-provided PCRE2 is globally exposed on the baseline (D-5 answered: yes, on a fresh install, not only on production). It does not show which copy a given binary actually loads.
+This confirms that a CWP-provided PCRE2 is globally exposed on the baseline (D-5 answered: yes, on a fresh install, not only on production). O-03 alone does not show which copy a binary loads; **O-07** does for the panel: the running masters of both panel FPM services map the `/usr/local` `libpcre2-8` (their PHP is built with `--with-external-pcre`) and OpenSSL 3 from `/usr/lib64`. Removing or replacing that library would break the panel, which is why it is preserved (architecture §15).
 
 Consequences:
 

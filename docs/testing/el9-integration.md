@@ -9,6 +9,7 @@ This document covers test levels L5–L7, L9 and the live part of L8 from [accep
 - Test tooling that is not part of the builder (`fcgi` for `cgi-fcgi`, `redis`, `memcached`, `aspell-en`, a test MariaDB user, a disposable PostgreSQL instance, disposable application workers, a test CWP account) is installed by the **harness after** the baseline capture and is listed in the evidence, so it is never mistaken for a builder side effect.
 - PostgreSQL tests (AC-38) use a disposable instance started by the harness: the distribution `postgresql-server` package installed after the baseline capture, a cluster in a throw-away directory listening on a Unix socket only, a throw-away role and database. It is stopped and removed after the run. No production database or credentials are used. The builder itself never installs a server or initializes a cluster (AC-39).
 - Redis tests (AC-12) start a disposable backend selected from the OS profile (`OS_TEST_BACKENDS`: `redis-server` on EL9; `valkey-server` on future EL10 profiles). The harness never assumes the executable name, uses a throw-away directory, a Unix socket and a loopback TCP port, and a throw-away password; a production Redis or Valkey is never contacted, installed, replaced, enabled, restarted or reconfigured.
+- The CWP panel is observed, never managed (architecture §15): the harness discovers its FPM services at run time, records `MainPID`, `/proc/<pid>/exe` and `/proc/<pid>/maps` before and after, runs as root because `cwp-hidepid` may hide processes from other users, and reports any restart by CWP's own recovery (`Restart=always`, AI-Robot). The `cwp-rspamd-redis` instance is never used.
 - Application coordination tests (AC-44, AC-45) use disposable workers created by the harness: a supervisor program, a systemd service and timer, a cron entry through the configured wrapper, and a minimal Laravel-style queue worker. They run under a test account and are removed afterwards.
 - One diagnostic step at a time. The harness is a set of small scripts, each with one purpose, not one large diagnostic script.
 
@@ -38,7 +39,7 @@ flowchart TD
 
 | Scenario | Start | Steps | Criteria |
 | --- | --- | --- | --- |
-| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions. Answered in V1: O-01, O-03, O-04, O-18, O-19. Outstanding: O-06, O-07, O-12, O-10, O-15 | input to P03 |
+| T0 Baseline capture | fresh 03 | Run the baseline scripts only (§4). Shared with the assistant to fix profile assumptions. Answered in V1: O-01, O-03, O-04, O-06, O-07, O-18, O-19, O-20. Outstanding: O-12, O-10, O-15 | input to P03 |
 | T1 Clean install | fresh 03 | baseline → `./build.sh check 8.5.14` → `./build.sh install 8.5.14` → after-capture → functional tests → CWP UI checklist | AC-01…AC-25, AC-27…AC-29, AC-35, AC-36 |
 | T2 Repeat | after T1 | `./build.sh install 8.5.14` again → after-capture | AC-30 |
 | T3 Takeover | fresh 03 + CWP selector build of php-fpm85 via the CWP UI (the old "step 1") | create a test account on 8.5, record pools, then run the builder | AC-26, AC-14 (shows what the legacy build changed vs. what the builder changes) |
@@ -113,11 +114,27 @@ Layouts differ between providers; O-18 describes the test server only. Each scen
 
 None of the scenarios remounts filesystems, changes quotas or SELinux.
 
+### 5.2 Panel discovery and environment drift (AC-53, AC-54)
+
+L3 fixtures first; the VPS variants run on disposable restores only.
+
+| Scenario | Setup | Expected |
+| --- | --- | --- |
+| Panel prefix renamed | fixture: `php71` becomes `php83` | panel found through systemd and `/proc`; no prefix assumed |
+| Arbitrary new panel prefix | fixture: panel binary elsewhere | same |
+| Panel PHP patch upgrade | fixture: the binary reports a newer patch | drift classified, panel protections revalidated |
+| Changed PCRE2 library | fixture: different hash and inode of the CWP `libpcre2-8` between build and activate | candidate resolution re-checked; block if it cannot be revalidated |
+| Updated OpenSSL runtime | fixture: newer `openssl-libs` | affected checks re-run |
+| Changed systemd unit | fixture: drop-in added to a panel or the application unit | kill and recovery settings re-read; block on an incompatible application unit |
+| CWP update during the build | disposable VPS: run the CWP updater while `build` runs | the build completes or fails cleanly; activation sees the drift |
+| CWP update during activation | disposable VPS: start the CWP updater at a test pause point | activation stops before the swap with exit 10, or completes with the panel untouched; never restores stale panel files |
+| PID change only | fixture: panel restarted, nothing else changed | harmless |
+
 ## 6. Order of first VPS sessions
 
 | Session | Restore | Purpose | Prerequisite prompt |
 | --- | --- | --- | --- |
-| V1 | 03 | T0 baseline answers (done: O-01, O-03, O-04, O-18, O-19; next: O-07, O-06, O-12, O-10, O-15) | none |
+| V1 | 03 | T0 baseline answers (done: O-01, O-03, O-04, O-06, O-07, O-18, O-19, O-20; next: O-12, O-10, O-15) | none |
 | V2 | 03 | `plan` and `check` only (read-only phases) | P04 |
 | V3 | 03 | `build` only: staging + stage tests, no activation | P08 |
 | V4 | 03 | T1 full install | P11A |
