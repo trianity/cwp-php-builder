@@ -143,9 +143,9 @@ fake() {
 }
 
 @test "host: a hanging tool times out" {
-    CPB_TEST_ALLOW_TEST_ROOT=1 cpb_host_init "${ROOT}"
+    CPB_TEST_ALLOW_TEST_ROOT=1 CPB_TEST_TOOL_TIMEOUT=1 cpb_host_init "${ROOT}"
     fake t 'exec sleep 30'
-    CPB_TOOL_TIMEOUT=1 cpb_capture t || true
+    cpb_capture t || true
     [[ "${CPB_EV}" == timeout ]]
 }
 

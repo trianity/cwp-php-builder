@@ -19,12 +19,18 @@
 CPB_TEST_ROOT='' CPB_EUID='' CPB_EUID_SOURCE='' CPB_TOOL=''
 CPB_OUT='' CPB_ERR='' CPB_RC=0 CPB_EV='' CPB_TRUST_DETAIL=''
 readonly CPB_TOOL_NAME_RE="^[${CPB_ALNUM}_][${CPB_ALNUM}._+-]{0,63}\$"
+# Seconds a discovery tool may run before it is stopped (then reported as
+# "timeout"). Production uses this constant only; tests may lower it with
+# CPB_TEST_TOOL_TIMEOUT (1-600), honoured only together with --test-root.
+readonly CPB_TOOL_TIMEOUT_SECONDS=60
+CPB_TOOL_TIMEOUT_EFFECTIVE="${CPB_TOOL_TIMEOUT_SECONDS}"
 readonly CPB_DENIED_RE='[Pp]ermission denied|[Oo]peration not permitted|must be (run as )?root|[Aa]ccess denied|[Nn]ot authorized|requires? (superuser|root)'
 
 # cpb_host_init <test root or empty>
 cpb_host_init() {
     local root="$1" line
     CPB_TEST_ROOT='' CPB_EUID="${EUID}" CPB_EUID_SOURCE=real
+    CPB_TOOL_TIMEOUT_EFFECTIVE="${CPB_TOOL_TIMEOUT_SECONDS}"
     [[ -n "${root}" ]] || return 0
     if [[ "${CPB_TEST_ALLOW_TEST_ROOT:-}" != 1 ]]; then
         cpb_err '--test-root is a test-only option (set CPB_TEST_ALLOW_TEST_ROOT=1 in tests)'
@@ -38,6 +44,14 @@ cpb_host_init() {
         cpb_err '--test-root: not a directory'
         return 1
     }
+    if [[ -n "${CPB_TEST_TOOL_TIMEOUT+set}" ]]; then
+        if [[ ! "${CPB_TEST_TOOL_TIMEOUT}" =~ ^[${CPB_DIGIT}]{1,3}$ ]] ||
+            ((10#${CPB_TEST_TOOL_TIMEOUT} < 1 || 10#${CPB_TEST_TOOL_TIMEOUT} > 600)); then
+            cpb_err 'CPB_TEST_TOOL_TIMEOUT must be a number of seconds from 1 to 600'
+            return 1
+        fi
+        CPB_TOOL_TIMEOUT_EFFECTIVE="$((10#${CPB_TEST_TOOL_TIMEOUT}))"
+    fi
     CPB_TEST_ROOT="${root}"
     if [[ -f "${root}/identity" ]]; then
         line="$(<"${root}/identity")"
@@ -84,10 +98,15 @@ cpb_tool_find() {
     return 1
 }
 
+# _cpb_tool_timeout: the timeout in seconds for one discovery tool.
+_cpb_tool_timeout() {
+    printf '%s\n' "${CPB_TOOL_TIMEOUT_EFFECTIVE}"
+}
+
 # _cpb_run_clean <program> <args...>: clean environment, no stdin, timeout,
 # lock descriptor closed.
 _cpb_run_clean() {
-    local -a cmd=(timeout --kill-after=2 "${CPB_TOOL_TIMEOUT:-60}"
+    local -a cmd=(timeout --kill-after=2 "${CPB_TOOL_TIMEOUT_EFFECTIVE}"
         env -i "PATH=${CPB_TRUSTED_PATH}" LC_ALL=C HOME=/ TERM=dumb "$@")
     if [[ -n "${CPB_LOCK_FD:-}" ]]; then
         "${cmd[@]}" </dev/null {CPB_LOCK_FD}<&-

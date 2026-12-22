@@ -1,24 +1,59 @@
-#!/bin/bash
+#!/bin/bash -p
 # cwp-php-builder: standalone, CWP-compatible PHP-FPM builder.
 #
 # Entry point: argument parsing and command dispatch only. The logic lives
 # in lib/. Run "build.sh --help" for usage; the CLI contract is documented
 # in docs/architecture/standalone-builder.md.
 
+# Trusted bootstrap (architecture §2.1, CR-P04-004). Nothing the caller
+# controls may choose the code or the programs that run:
+# - "bash -p" (privileged mode) imports no shell functions and ignores
+#   BASH_ENV, SHELLOPTS, BASHOPTS, CDPATH and GLOBIGNORE.
+# - Unless this process was started by /bin/bash -p with exactly the
+#   environment below (checked in /proc, which also shows exported-function
+#   residue that Bash itself cannot unset), it starts itself again through
+#   /usr/bin/env -i with only the trusted PATH, LC_ALL=C and the test
+#   switches. Only builtins and absolute paths run before that.
+# - The test switches are then no longer exported, so programs see only
+#   PATH and LC_ALL. The installation directory and the caller's initial
+#   environment (for example the dynamic loader variables that act before
+#   the first line runs) are trusted; see the architecture.
+cpb_boot_env=() cpb_boot_clean=0
+if [[ -o privileged && -r "/proc/$$/environ" ]]; then
+    mapfile -d '' -t cpb_boot_env <"/proc/$$/environ"
+    cpb_boot_clean=1
+    for cpb_boot_var in "${cpb_boot_env[@]}"; do
+        case "${cpb_boot_var}" in
+        PATH=/usr/sbin:/usr/bin:/sbin:/bin | LC_ALL=C) ;;
+        CPB_TEST_ALLOW_TEST_ROOT=* | CPB_TEST_ALLOW_PROFILE_DIR=* | CPB_TEST_INTERNAL_FAULT=* | CPB_TEST_TOOL_TIMEOUT=*) ;;
+        *) cpb_boot_clean=0 ;;
+        esac
+    done
+fi
+if ((cpb_boot_clean == 0)); then
+    cpb_boot_env=(PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C)
+    for cpb_boot_var in CPB_TEST_ALLOW_TEST_ROOT CPB_TEST_ALLOW_PROFILE_DIR CPB_TEST_INTERNAL_FAULT CPB_TEST_TOOL_TIMEOUT; do
+        [[ -z "${!cpb_boot_var+set}" ]] || cpb_boot_env+=("${cpb_boot_var}=${!cpb_boot_var}")
+    done
+    exec /usr/bin/env -i "${cpb_boot_env[@]}" /bin/bash -p -- "${BASH_SOURCE[0]}" "$@"
+fi
+unset cpb_boot_env cpb_boot_clean cpb_boot_var
+export -n CPB_TEST_ALLOW_TEST_ROOT CPB_TEST_ALLOW_PROFILE_DIR CPB_TEST_INTERNAL_FAULT CPB_TEST_TOOL_TIMEOUT \
+    PWD OLDPWD SHLVL
+umask 077
+
 set -Eeuo pipefail
-export LC_ALL=C
 
 cpb_self="${BASH_SOURCE[0]}"
 [[ "${cpb_self}" == */* ]] || cpb_self="./${cpb_self}"
-cpb_self="$(realpath -e -- "${cpb_self}")"
+cpb_self="$(/usr/bin/realpath -e -- "${cpb_self}")"
 CPB_HOME="${cpb_self%/*}"
 readonly CPB_HOME
 
 # shellcheck source=lib/util.sh
 source "${CPB_HOME}/lib/util.sh"
 # Programs come from the trusted system directories only (lib/host.sh).
-PATH="${CPB_TRUSTED_PATH}"
-export PATH
+[[ "${PATH}" == "${CPB_TRUSTED_PATH}" ]] || cpb_die "${CPB_EXIT_USAGE}" 'internal error: untrusted PATH after the bootstrap'
 # shellcheck source=lib/profile.sh
 source "${CPB_HOME}/lib/profile.sh"
 # shellcheck source=lib/version.sh
