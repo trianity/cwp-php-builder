@@ -222,6 +222,7 @@ main() {
             usage_error '--profile-dir is a test-only option (set CPB_TEST_ALLOW_PROFILE_DIR=1 in tests)'
         fi
         ((EUID != 0)) || usage_error '--profile-dir is refused for root'
+        [[ -n "${opt_profile_dir}" ]] || usage_error '--profile-dir requires a non-empty directory path'
     fi
 
     local command="${args[0]}"
@@ -242,7 +243,8 @@ main() {
         opt_workspace="${opt_workspace%/}"
     fi
     if ((have_test_root == 1)); then
-        cpb_host_init "${opt_test_root}" || usage_error 'invalid --test-root'
+        # an explicit --test-root, even empty, is test mode or a usage error
+        cpb_host_init_test "${opt_test_root}" || usage_error 'invalid --test-root'
     else
         cpb_host_init ''
     fi

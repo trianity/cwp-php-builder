@@ -26,12 +26,24 @@ readonly CPB_TOOL_TIMEOUT_SECONDS=60
 CPB_TOOL_TIMEOUT_EFFECTIVE="${CPB_TOOL_TIMEOUT_SECONDS}"
 readonly CPB_DENIED_RE='[Pp]ermission denied|[Oo]peration not permitted|must be (run as )?root|[Aa]ccess denied|[Nn]ot authorized|requires? (superuser|root)'
 
-# cpb_host_init <test root or empty>
+# cpb_host_init <test root or empty>: empty selects the production host;
+# anything else must pass cpb_host_init_test.
 cpb_host_init() {
-    local root="$1" line
     CPB_TEST_ROOT='' CPB_EUID="${EUID}" CPB_EUID_SOURCE=real
     CPB_TOOL_TIMEOUT_EFFECTIVE="${CPB_TOOL_TIMEOUT_SECONDS}"
-    [[ -n "${root}" ]] || return 0
+    [[ -z "$1" ]] || cpb_host_init_test "$1"
+}
+
+# cpb_host_init_test <test root>: an explicit --test-root (CR-P04-019). It is
+# honoured only with CPB_TEST_ALLOW_TEST_ROOT=1 and a real EUID other than 0,
+# and only for a canonical absolute directory other than / that the caller
+# owns and that group and others cannot change (also its bin directory,
+# whose programs are run). Anything else, the empty string included, is
+# refused: an explicit test root never falls back to the production host.
+cpb_host_init_test() {
+    local root="$1" resolved dir mode line
+    CPB_TEST_ROOT='' CPB_EUID="${EUID}" CPB_EUID_SOURCE=real
+    CPB_TOOL_TIMEOUT_EFFECTIVE="${CPB_TOOL_TIMEOUT_SECONDS}"
     if [[ "${CPB_TEST_ALLOW_TEST_ROOT:-}" != 1 ]]; then
         cpb_err '--test-root is a test-only option (set CPB_TEST_ALLOW_TEST_ROOT=1 in tests)'
         return 1
@@ -40,10 +52,43 @@ cpb_host_init() {
         cpb_err '--test-root is refused for root'
         return 1
     fi
-    root="$(realpath -e -- "${root}" 2>/dev/null)" && [[ -d "${root}" ]] || {
+    if [[ -z "${root}" ]]; then
+        cpb_err '--test-root requires a non-empty directory path'
+        return 1
+    fi
+    if [[ "${root}" != /* ]]; then
+        cpb_err '--test-root requires an absolute path'
+        return 1
+    fi
+    if [[ "${root}" == *//* || "${root}/" == */./* || "${root}/" == */../* ]]; then
+        cpb_err '--test-root requires a normalized absolute path (no ".", ".." or "//" segments)'
+        return 1
+    fi
+    if [[ "${root}" == / ]]; then
+        cpb_err '--test-root: the host root / is never a fixture'
+        return 1
+    fi
+    root="${root%/}"
+    if ! resolved="$(realpath -e -- "${root}" 2>/dev/null)" || [[ ! -d "${resolved}" ]]; then
         cpb_err '--test-root: not a directory'
         return 1
-    }
+    fi
+    if [[ "${resolved}" != "${root}" ]]; then
+        cpb_err '--test-root: not canonical (a symbolic link in the path)'
+        return 1
+    fi
+    for dir in "${root}" "${root}/bin"; do
+        [[ -e "${dir}" ]] || continue
+        mode="$(stat -c %a -- "${dir}")" || mode=''
+        if [[ ! -O "${dir}" || -L "${dir}" || ! -d "${dir}" ]]; then
+            cpb_err "--test-root: ${dir#"${root}"} is not a directory owned by the caller"
+            return 1
+        fi
+        if [[ ! "${mode}" =~ ^[0-7]{3,4}$ ]] || ((8#${mode} & 8#022)); then
+            cpb_err "--test-root: writable by group or others (${dir#"${root}"}/)"
+            return 1
+        fi
+    done
     if [[ -n "${CPB_TEST_TOOL_TIMEOUT+set}" ]]; then
         if [[ ! "${CPB_TEST_TOOL_TIMEOUT}" =~ ^[${CPB_DIGIT}]{1,3}$ ]] ||
             ((10#${CPB_TEST_TOOL_TIMEOUT} < 1 || 10#${CPB_TEST_TOOL_TIMEOUT} > 600)); then
@@ -57,6 +102,7 @@ cpb_host_init() {
         line="$(<"${root}/identity")"
         [[ "${line}" =~ ^euid=([${CPB_DIGIT}]{1,10})$ ]] || {
             cpb_err '--test-root: malformed identity file'
+            CPB_TEST_ROOT=''
             return 1
         }
         CPB_EUID="${BASH_REMATCH[1]}" CPB_EUID_SOURCE=simulated
