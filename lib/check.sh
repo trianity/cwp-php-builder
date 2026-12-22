@@ -97,6 +97,10 @@ cpb_check_run() {
     cpb_storage_discover "${workspace}"
     cpb_section cwp
     cpb_cwp_discover
+    cpb_section recovery
+    cpb_recovery_discover
+    cpb_section target
+    cpb_target_discover
 
     cpb_section state
     cpb_state_render

@@ -186,7 +186,10 @@ cpb_read_file() {
     f="$(cpb_host_path "$1")"
     CPB_OUT='' CPB_RC=0
     if [[ ! -e "${f}" && ! -L "${f}" ]]; then
-        if [[ -x "$(cpb_host_path "$(dirname -- "$1")")" ]]; then CPB_EV=absent; else CPB_EV=denied; fi
+        # absent only if the nearest existing ancestor can be searched
+        local parent="$1"
+        while parent="$(dirname -- "${parent}")" && [[ "${parent}" != / && ! -e "$(cpb_host_path "${parent}")" ]]; do :; done
+        if [[ -x "$(cpb_host_path "${parent}")" ]]; then CPB_EV=absent; else CPB_EV=denied; fi
         return 1
     fi
     if [[ ! -f "${f}" ]]; then

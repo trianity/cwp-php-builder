@@ -193,3 +193,18 @@ fake() {
     PATH="${planted_path}" cpb_capture getenforce || true
     [[ ! -e "${marker}" ]]
 }
+
+@test "host: a file below a missing directory is absent when the nearest existing parent is searchable" {
+    CPB_TEST_ALLOW_TEST_ROOT=1 cpb_host_init "${ROOT}"
+    cpb_read_file /etc/missing/deeper/file || true
+    [[ "${CPB_EV}" == absent ]]
+}
+
+@test "host: a file below an unsearchable directory is denied, not absent" {
+    CPB_TEST_ALLOW_TEST_ROOT=1 cpb_host_init "${ROOT}"
+    mkdir -p "${ROOT}/etc/private"
+    chmod 000 "${ROOT}/etc/private"
+    cpb_read_file /etc/private/sub/file || true
+    chmod 755 "${ROOT}/etc/private"
+    [[ "${CPB_EV}" == denied ]]
+}
