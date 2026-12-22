@@ -53,17 +53,23 @@ cpb_packages_repositories() {
     CPB_REPO_ENABLED=()
     if cpb_is_root; then
         if cpb_capture dnf -C -q --noplugins repolist --enabled; then
+            local bad=0
             while IFS= read -r line; do
                 [[ -z "${line}" || "${line}" == 'repo id'* ]] && continue
-                CPB_REPO_ENABLED[${line%%[[:space:]]*}]=1
+                if [[ "${line}" =~ ^([${CPB_ALNUM}_.:-]{1,128})([[:space:]]|$) ]]; then
+                    CPB_REPO_ENABLED[${BASH_REMATCH[1]}]=1
+                else
+                    bad=$((bad + 1))
+                fi
             done <<<"${CPB_OUT}"
             source='dnf, cache-only' ev=present
+            ((bad == 0)) || cpb_find WARN repositories.dnf malformed "dnf repolist printed ${bad} unrecognized rows; they were ignored"
         elif [[ "${CPB_EV}" == tool-missing ]]; then
             cpb_find FAIL repositories.dnf tool-missing 'dnf is not available: repositories and package availability cannot be verified'
             _cpb_repo_files || true
             source='/etc/yum.repos.d, configuration only' ev=insufficient
         else
-            cpb_find WARN repositories.dnf insufficient "dnf -C repolist failed (${CPB_ERR%%$'\n'*}); falling back to the repository configuration"
+            cpb_find WARN repositories.dnf "${CPB_EV}" "dnf -C repolist failed ($(cpb_obs_detail)); falling back to the repository configuration"
             _cpb_repo_files || true
             source='/etc/yum.repos.d, configuration only' ev=insufficient
         fi
@@ -167,8 +173,7 @@ cpb_packages_state() {
     done
     cpb_capture rpm -q --qf "${CPB_RPM_QF}" -- "${names[@]}" || true
     if [[ "${CPB_EV}" == tool-missing || "${CPB_EV}" == denied || "${CPB_EV}" == timeout ]]; then
-        cpb_find FAIL packages.rpm "$([[ "${CPB_EV}" == timeout ]] && echo insufficient || echo "${CPB_EV}")" \
-            "the RPM database cannot be queried (${CPB_ERR%%$'\n'*}): no package state is known"
+        cpb_find FAIL packages.rpm "${CPB_EV}" "the RPM database cannot be queried ($(cpb_obs_detail)): no package state is known"
         return 0
     fi
     while IFS= read -r line; do

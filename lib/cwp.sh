@@ -25,8 +25,9 @@ _cpb_cwp_show() {
     CPB_UNIT=()
     cpb_capture systemctl show -p Id,LoadState,ActiveState,SubState,MainPID,ExecStart,FragmentPath,Restart,OnFailure,DropInPaths,ActiveEnterTimestamp -- "$1" || return 1
     while IFS= read -r line; do
-        [[ "${line}" == *=* ]] || continue
-        CPB_UNIT["${line%%=*}"]="${line#*=}"
+        # property names only: a line without a valid name is ignored
+        [[ "${line}" =~ ^([${CPB_ALNUM}]{1,64})= ]] || continue
+        CPB_UNIT["${BASH_REMATCH[1]}"]="${line#*=}"
     done <<<"${CPB_OUT}"
 }
 
@@ -59,7 +60,7 @@ _cpb_cwp_panel() {
     local unit="$1" id="cwp.panel:$1" pid exe deleted='' config version='' status=PASS ev=ok
     local -a words=() anomalies=()
     if ! _cpb_cwp_show "${unit}"; then
-        cpb_find UNVERIFIED "${id}" "${CPB_EV}" "systemctl show failed: ${CPB_ERR:-no detail}"
+        cpb_find UNVERIFIED "${id}" "${CPB_EV}" "systemctl show failed ($(cpb_obs_detail))"
         return 0
     fi
     pid="${CPB_UNIT[MainPID]:-0}"
@@ -145,7 +146,7 @@ _cpb_cwp_services() {
     local line unit exe target found=0
     local -A listed=()
     if ! cpb_capture systemctl list-units --type=service --all --plain --no-legend --no-pager; then
-        cpb_find UNVERIFIED cwp.services "${CPB_EV}" "service units cannot be listed: panel and other FPM services unverified"
+        cpb_find UNVERIFIED cwp.services "${CPB_EV}" "service units cannot be listed ($(cpb_obs_detail)): panel and other FPM services unverified"
         return 0
     fi
     while IFS= read -r line; do
@@ -172,22 +173,22 @@ _cpb_cwp_services() {
     done
 }
 
-# _cpb_cwp_nss <db> <name>: NSS_FIELDS and NSS_EV (ok, absent, malformed,
-# tool-missing, denied, failed).
+# _cpb_cwp_nss <db> <name>: NSS_FIELDS, NSS_EV (ok, absent, malformed or a
+# capture outcome) and NSS_DETAIL.
 _cpb_cwp_nss() {
-    NSS_FIELDS=()
+    NSS_FIELDS=() NSS_DETAIL=''
     if cpb_capture getent "$1" -- "$2"; then
         IFS=: read -r -a NSS_FIELDS <<<"${CPB_OUT%%$'\n'*}"
         if [[ "${NSS_FIELDS[0]:-}" != "$2" || ! "${NSS_FIELDS[2]:-}" =~ ^[${CPB_DIGIT}]+$ ]] ||
             [[ "$1" == passwd && ! "${NSS_FIELDS[3]:-}" =~ ^[${CPB_DIGIT}]+$ ]]; then
-            NSS_EV=malformed
+            NSS_EV=malformed NSS_DETAIL='unexpected getent output'
         else
             NSS_EV=ok
         fi
-    elif ((CPB_RC == 2)); then
+    elif [[ "${CPB_EV}" == failed ]] && ((CPB_RC == 2)); then
         NSS_EV=absent
     else
-        NSS_EV="${CPB_EV}"
+        NSS_EV="${CPB_EV}" NSS_DETAIL="getent: $(cpb_obs_detail)"
     fi
 }
 
@@ -201,7 +202,7 @@ _cpb_cwp_account() {
         return 0
         ;;
     *)
-        cpb_find FAIL "${id}" "$([[ "${NSS_EV}" == failed ]] && echo insufficient || echo "${NSS_EV}")" "user ${name} cannot be resolved through NSS (${NSS_EV})"
+        cpb_find FAIL "${id}" "${NSS_EV}" "user ${name} cannot be resolved through NSS (${NSS_DETAIL})"
         return 0
         ;;
     esac
@@ -213,7 +214,7 @@ _cpb_cwp_account() {
         return 0
         ;;
     *)
-        cpb_find FAIL "${id}" "$([[ "${NSS_EV}" == failed ]] && echo insufficient || echo "${NSS_EV}")" "group ${name} cannot be resolved through NSS (${NSS_EV})"
+        cpb_find FAIL "${id}" "${NSS_EV}" "group ${name} cannot be resolved through NSS (${NSS_DETAIL})"
         return 0
         ;;
     esac
@@ -383,6 +384,7 @@ _cpb_cwp_php_one() {
             while IFS= read -r line; do
                 [[ "${line}" =~ ^[[:space:]]*(zend_)?extension[[:space:]]*=[[:space:]]*\"?([^\";[:space:]]+) ]] || continue
                 name="${BASH_REMATCH[2]##*/}" name="${name%.so}"
+                [[ -n "${name}" ]] || continue
                 directives=$((directives + 1))
                 loads[${name,,}]=$((${loads[${name,,}]:-0} + 1))
             done <"${f}"

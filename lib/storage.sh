@@ -309,7 +309,7 @@ _cpb_fs_capacity() {
 
 # _cpb_fs_quota <dev>: root's user and group quotas on that filesystem.
 _cpb_fs_quota() {
-    local dev="$1" opts=",${CPB_DEV_OPTS[$1]}," kind flag line problems='' f
+    local dev="$1" opts=",${CPB_DEV_OPTS[$1]}," kind flag line problems='' f malformed=0
     local -a fields
     [[ "${opts}" =~ ${CPB_QUOTA_OPT_RE} ]] || return 0
     local enabled="${BASH_REMATCH[1]}"
@@ -325,11 +325,24 @@ _cpb_fs_quota() {
                 cpb_find UNVERIFIED "fs.quota:${dev}" tool-missing "quotas enabled (${enabled}); root's limits unknown without the quota tool"
                 return 0
             fi
+            # a failed query is not "no limits" (CR-P04-005)
+            cpb_find UNVERIFIED "fs.quota:${dev}" "${CPB_EV}" "quotas enabled (${enabled}); root's ${kind} limits unknown (quota: $(cpb_obs_detail))"
+            return 0
         fi
         while IFS= read -r line; do
             read -r -a fields <<<"${line}"
             [[ "${fields[0]:-}" == "${CPB_DEV_SOURCE[${dev}]}" ]] || continue
-            for f in 1 2 3 5 6 7; do fields[f]="${fields[f]%\*}"; done
+            # blocks, quota and limit come first; grace columns are printed
+            # only when a limit is exceeded, so later positions vary
+            if ((${#fields[@]} < 4)); then
+                malformed=$((malformed + 1))
+                continue
+            fi
+            for f in 1 2 3; do fields[f]="${fields[f]%\*}"; done
+            if [[ ! "${fields[1]}" =~ ^[${CPB_DIGIT}]+$ || ! "${fields[2]}" =~ ^[${CPB_DIGIT}]+$ || ! "${fields[3]}" =~ ^[${CPB_DIGIT}]+$ ]]; then
+                malformed=$((malformed + 1))
+                continue
+            fi
             local used="${fields[1]}" soft="${fields[2]}" hard="${fields[3]}" limit
             limit="${hard}"
             if [[ "${soft}" =~ ^[${CPB_DIGIT}]+$ ]] && ((soft > 0)) && { ((limit == 0)) || ((soft < limit)); }; then limit="${soft}"; fi
@@ -343,6 +356,8 @@ _cpb_fs_quota() {
     done
     if [[ -n "${problems}" ]]; then
         cpb_find FAIL "fs.quota:${dev}" insufficient "${problems%; }; quotas are never changed by the builder"
+    elif ((malformed > 0)); then
+        cpb_find UNVERIFIED "fs.quota:${dev}" malformed "quotas enabled (${enabled}); ${malformed} quota rows for ${CPB_DEV_SOURCE[${dev}]} not understood: root's limits unknown"
     else
         cpb_find PASS "fs.quota:${dev}" ok "quotas enabled (${enabled}); root's limits leave enough room"
     fi

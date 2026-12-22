@@ -12,9 +12,14 @@
 #             PENDING     needs a later phase (compilation, staging)
 #             MANUAL      manual intervention required; exit 10
 #   evidence  ok, present, absent (confirmed absence), denied (permission
-#             denied), tool-missing (inspection tool unavailable),
-#             malformed, insufficient, incompatible (confirmed incompatible
-#             configuration), pending, unprivileged, or - (not applicable)
+#             denied), tool-missing (inspection tool unavailable), failed
+#             (the tool ran and failed), timeout (the tool was stopped),
+#             untrusted (not used: ownership or path not safe), malformed
+#             (output not understood), insufficient (not enough evidence),
+#             incompatible (confirmed incompatible configuration), pending,
+#             unprivileged, or - (not applicable). Every outcome of
+#             cpb_capture and cpb_read_file is one of these, so no normal
+#             host observation can be an invalid finding (CR-P04-005).
 # State line:    state <key>=<value>   (pre-operation state, fingerprint)
 #
 # Exit precedence when several outcomes coexist (P04 Decision 3): usage (1),
@@ -23,7 +28,7 @@
 # preflight failure (2), then success (0).
 
 readonly -a CPB_STATUSES=(PASS FAIL WARN INFO UNVERIFIED PENDING MANUAL)
-readonly CPB_EVIDENCE_RE='^(ok|present|absent|denied|tool-missing|malformed|insufficient|incompatible|pending|unprivileged|untrusted|-)$'
+readonly CPB_EVIDENCE_RE='^(ok|present|absent|denied|tool-missing|failed|timeout|malformed|insufficient|incompatible|pending|unprivileged|untrusted|-)$'
 readonly CPB_FINDING_ID_RE="^[${CPB_ALNUM}][${CPB_ALNUM}._+:@/-]{0,127}\$"
 readonly CPB_STATE_KEY_RE="^[${CPB_LOWER}${CPB_DIGIT}][${CPB_ALNUM}._+:@/-]{0,159}\$"
 

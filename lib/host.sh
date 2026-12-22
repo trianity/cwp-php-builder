@@ -188,6 +188,21 @@ _cpb_capture_program() {
     ((CPB_RC == 0))
 }
 
+# cpb_obs_detail: the last observation's outcome for a message: its exit
+# status and first diagnostic line (sanitized when the message is printed),
+# so that a failure keeps its evidence.
+cpb_obs_detail() {
+    local first="${CPB_ERR%%$'\n'*}"
+    [[ -n "${first}" ]] || first="${CPB_OUT%%$'\n'*}"
+    case "${CPB_EV}" in
+    ok) printf 'ok' ;;
+    timeout) printf 'timed out after %s s' "${CPB_TOOL_TIMEOUT_EFFECTIVE}" ;;
+    tool-missing) printf '%s' "${first:-tool not available}" ;;
+    untrusted) printf 'not run: %s' "${CPB_TRUST_DETAIL:-${first}}" ;;
+    *) printf 'exit %s: %s' "${CPB_RC}" "${first:-no diagnostic}" ;;
+    esac
+}
+
 # cpb_capture <tool> <args...>: run a discovery tool. A missing tool sets
 # CPB_EV=tool-missing and CPB_RC=127.
 cpb_capture() {

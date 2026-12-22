@@ -52,7 +52,11 @@ cpb_platform_arch() {
     local want
     want="$(cpb_get OS_ARCH)"
     if ! cpb_capture uname -m; then
-        cpb_find FAIL platform.arch "${CPB_EV}" 'machine architecture cannot be determined'
+        cpb_find FAIL platform.arch "${CPB_EV}" "machine architecture cannot be determined (uname -m: $(cpb_obs_detail))"
+        return 0
+    fi
+    if [[ ! "${CPB_OUT}" =~ ^[${CPB_ALNUM}_]{1,32}$ ]]; then
+        cpb_find FAIL platform.arch malformed "unexpected uname -m output: ${CPB_OUT%%$'\n'*}"
         return 0
     fi
     cpb_state platform.arch "${CPB_OUT}"
@@ -81,8 +85,10 @@ cpb_platform_resources() {
         cpus="${CPB_OUT}"
         cpb_state platform.cpus "${cpus}" volatile
     else
-        [[ "${CPB_EV}" == ok ]] && CPB_EV=malformed
-        cpb_find UNVERIFIED platform.cpus "${CPB_EV}" 'number of usable CPUs unknown'
+        local detail
+        detail="$(cpb_obs_detail)"
+        [[ "${CPB_EV}" != ok ]] || CPB_EV=malformed detail="unexpected output: ${CPB_OUT%%$'\n'*}"
+        cpb_find UNVERIFIED platform.cpus "${CPB_EV}" "number of usable CPUs unknown (nproc: ${detail})"
     fi
     [[ -n "${avail_kb}" ]] || return 0
     avail_mib=$((avail_kb / 1024))
@@ -108,7 +114,7 @@ cpb_platform_resources() {
 cpb_platform_selinux() {
     CPB_SELINUX_MODE=''
     if ! cpb_capture getenforce; then
-        cpb_find UNVERIFIED platform.selinux "${CPB_EV}" 'SELinux mode unknown (getenforce)'
+        cpb_find UNVERIFIED platform.selinux "${CPB_EV}" "SELinux mode unknown (getenforce: $(cpb_obs_detail))"
         return 0
     fi
     case "${CPB_OUT}" in

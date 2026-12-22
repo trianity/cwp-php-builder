@@ -27,18 +27,43 @@ cpb_check_plan() {
     cpb_state plan.source_sha256 "${CPB_SOURCE_SHA256}"
 }
 
+# Set when check has printed its result (or its internal error), so the
+# EXIT guard can tell a finished run from an abnormal termination.
+CPB_CHECK_FINISHED=''
+
 # _cpb_check_internal_error <line> <command>: an unexpected failure of the
 # implementation is never presented as a preflight result.
 _cpb_check_internal_error() {
     trap - ERR
+    CPB_CHECK_FINISHED=internal
     cpb_err "internal error in check (line $1: $2): this is not a preflight result; nothing was changed"
     exit "${CPB_EXIT_USAGE}"
+}
+
+# _cpb_check_exit_guard: Bash ends a script without the ERR trap on some
+# defects (an unbound variable, a bad array subscript). Any termination
+# before the result line is an internal error (exit 1), never a result.
+_cpb_check_exit_guard() {
+    local rc=$?
+    [[ -z "${CPB_CHECK_FINISHED}" ]] || return 0
+    trap - ERR EXIT
+    CPB_CHECK_FINISHED=internal
+    cpb_err "internal error in check (unexpected termination, status ${rc}): this is not a preflight result; nothing was changed"
+    exit "${CPB_EXIT_USAGE}"
+}
+
+# _cpb_check_finish <code> <result text>: print the result line and exit.
+_cpb_check_finish() {
+    CPB_CHECK_FINISHED=finished
+    printf 'result: %s\n' "$2"
+    exit "$1"
 }
 
 # cpb_check_run <workspace or empty>
 cpb_check_run() {
     local workspace="$1" lock code locked=0
     trap '_cpb_check_internal_error "${LINENO}" "${BASH_COMMAND}"' ERR
+    trap _cpb_check_exit_guard EXIT
     cpb_report_begin
     printf 'check: PHP %s for %s (read-only preflight; nothing is created, changed or deleted)\n' \
         "${CPB_TARGET_VERSION}" "${CPB_TARGET_OS}"
@@ -61,8 +86,7 @@ cpb_check_run() {
         cpb_find FAIL lock.operation present "$(cpb_lock_path "${CPB_STATE_DIR}") is held by another operation; nothing was inspected"
         printf '\n'
         cpb_report_summary
-        printf 'result: LOCK BUSY (exit %s)\n' "${CPB_EXIT_LOCK}"
-        exit "${CPB_EXIT_LOCK}"
+        _cpb_check_finish "${CPB_EXIT_LOCK}" "LOCK BUSY (exit ${CPB_EXIT_LOCK})"
         ;;
     unprovisioned)
         cpb_find UNVERIFIED lock.operation absent "${CPB_LOCK_DETAIL#"${CPB_TEST_ROOT}"}; exclusive execution not established; it is provisioned by the first authorized mutating operation"
@@ -82,8 +106,11 @@ cpb_check_run() {
     cpb_platform_arch
     cpb_platform_resources
     cpb_platform_selinux
-    # test-only fault switch (needs --test-root, which root can never use)
+    # test-only fault switches (need --test-root, which root can never use):
+    # 1 fails a command (ERR trap), unbound ends the shell without it
     [[ -z "${CPB_TEST_ROOT}" || "${CPB_TEST_INTERNAL_FAULT:-}" != 1 ]] || false
+    # shellcheck disable=SC2154 # deliberately unset
+    [[ -z "${CPB_TEST_ROOT}" || "${CPB_TEST_INTERNAL_FAULT:-}" != unbound ]] || : "${cpb_test_unbound_fault}"
     cpb_section repositories
     cpb_packages_repositories
     cpb_section packages
@@ -110,15 +137,14 @@ cpb_check_run() {
     cpb_report_summary
     code="$(cpb_report_exit_code)"
     case "${code}" in
-    "${CPB_EXIT_MANUAL}") printf 'result: MANUAL INTERVENTION REQUIRED (exit %s)\n' "${code}" ;;
-    "${CPB_EXIT_PREFLIGHT}") printf 'result: FAIL (exit %s)\n' "${code}" ;;
+    "${CPB_EXIT_MANUAL}") _cpb_check_finish "${code}" "MANUAL INTERVENTION REQUIRED (exit ${code})" ;;
+    "${CPB_EXIT_PREFLIGHT}") _cpb_check_finish "${code}" "FAIL (exit ${code})" ;;
     *)
         if ((locked == 1)); then
-            printf 'result: PASS\n'
+            _cpb_check_finish "${code}" PASS
         else
-            printf 'result: PASS WITHOUT LOCK (read-only discovery; exclusive execution not established)\n'
+            _cpb_check_finish "${code}" 'PASS WITHOUT LOCK (read-only discovery; exclusive execution not established)'
         fi
         ;;
     esac
-    exit "${code}"
 }

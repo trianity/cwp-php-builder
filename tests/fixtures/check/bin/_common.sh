@@ -2,8 +2,14 @@
 # shellcheck shell=bash
 #
 # A fake tool lives in <root>/bin and reads its answers from <root>/data.
-# <root>/data/fail/<tool> (if present) makes every call print its content to
-# stderr and exit 1, which simulates permission denials and broken tools.
+# Outcome switches, checked in this order before any answer:
+#   data/hang/<tool>     every call sleeps (a real timeout of the wrapper)
+#   data/fail/<tool>     every call prints the content to stderr and exits
+#                        1, or the status in data/fail/<tool>.rc (124
+#                        simulates a timeout); permission denials and
+#                        broken tools
+#   data/empty/<tool>    every call prints nothing and exits 0
+#   data/garbage/<tool>  every call prints the content and exits 0
 
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 D="${R}/data"
@@ -15,9 +21,19 @@ if [[ -f "${D}/record-parent" && -r "/proc/${PPID}/environ" ]]; then
     tr '\0' '\n' <"/proc/${PPID}/environ" >>"${D}/parent-env"
     tr '\0' '\n' <"/proc/${PPID}/cmdline" | head -n3 | paste -sd' ' >>"${D}/parent-cmd"
 fi
+if [[ -f "${D}/hang/${TOOL}" ]]; then
+    exec sleep 30
+fi
 if [[ -f "${D}/fail/${TOOL}" ]]; then
     cat "${D}/fail/${TOOL}" >&2
-    exit 1
+    exit "$(cat "${D}/fail/${TOOL}.rc" 2>/dev/null || echo 1)"
+fi
+if [[ -f "${D}/empty/${TOOL}" ]]; then
+    exit 0
+fi
+if [[ -f "${D}/garbage/${TOOL}" ]]; then
+    cat "${D}/garbage/${TOOL}"
+    exit 0
 fi
 
 # lookup <file> <key>: print the rest of the first "key|rest" line.
