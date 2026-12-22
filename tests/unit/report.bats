@@ -48,12 +48,17 @@ setup() {
     refute_output --partial abc
 }
 
+# Contract migration (CR-P04-003): UNVERIFIED has no universal meaning; an
+# optional diagnostic does not change the exit code, required evidence does.
 @test "report: counts per status drive the exit code" {
     cpb_find PASS a.x ok m >/dev/null
     cpb_find WARN a.y ok m >/dev/null
-    cpb_find UNVERIFIED a.z denied m >/dev/null
+    cpb_find UNVERIFIED platform.cpus denied m >/dev/null
     run cpb_report_exit_code
     assert_output 0
+    cpb_find UNVERIFIED a.z denied m >/dev/null
+    run cpb_report_exit_code
+    assert_output 2
     cpb_find FAIL a.f absent m >/dev/null
     run cpb_report_exit_code
     assert_output 2
@@ -112,5 +117,5 @@ setup() {
     cpb_find FAIL a.z absent m >/dev/null
     cpb_find PENDING a.p pending m >/dev/null
     run cpb_report_summary
-    assert_output --partial 'summary: 1 pass, 2 fail, 0 warn, 0 info, 0 unverified, 1 pending, 0 manual'
+    assert_output --partial 'summary: 1 pass, 2 fail, 0 warn, 0 info, 0 unverified (0 required), 1 pending, 0 manual'
 }

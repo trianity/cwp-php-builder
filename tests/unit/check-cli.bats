@@ -123,14 +123,18 @@ setup() {
     assert_line --partial 'result: LOCK BUSY'
 }
 
-@test "check cli: without a provisioned lock, discovery runs but the result says it was not locked" {
+# Contract migration (operator clarification of P04-D1, CR-P04-003 and
+# CR-P04-013): exclusive execution is required evidence. Discovery still
+# runs read-only and creates nothing, but the result is a failure (exit 2),
+# never a pass without the lock.
+@test "check cli: without a provisioned lock, discovery runs and the result is not a pass" {
     rm -rf "${ROOT}/var/lib/cwp-php-builder"
     run_check
-    assert_success
-    finding UNVERIFIED lock.operation
+    assert_failure 2
     assert_line --partial 'exclusive execution not established'
-    assert_line --regexp '^result: PASS WITHOUT LOCK'
-    refute_line --regexp '^result: PASS$'
+    assert_line --regexp '^\[fingerprint\]$'
+    assert_line 'result: FAIL (exit 2)'
+    refute_line --regexp '^result: PASS'
     [[ ! -e "${ROOT}/var/lib/cwp-php-builder" ]]
 }
 

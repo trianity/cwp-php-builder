@@ -230,6 +230,7 @@ _cpb_fs_location() {
 
     msg="${where} on ${target} ${fstype} ${source} dev ${dev} (${options}): write ${write}, exec ${exec}"
     status=PASS ev=ok
+    local level=''
     if [[ -n "${SAFETY}" ]]; then
         status=FAIL ev=incompatible msg="${where}: unsafe path: ${SAFETY}"
     elif [[ -n "${WS_PROBLEM}" ]]; then
@@ -238,10 +239,13 @@ _cpb_fs_location() {
         status=FAIL ev=incompatible
         [[ "${role}" != workspace ]] || msg+='; choose another workspace with --workspace <dir>'
     elif [[ "${write}" == UNVERIFIED* || "${exec}" == UNVERIFIED* ]]; then
-        status=UNVERIFIED ev=insufficient
+        # identity, safety and capacity are known; only the capability is
+        # not provable without a probe file, which P04-D2 defers to the
+        # active probes of the build phase
+        status=UNVERIFIED ev=insufficient level=deferred
         cpb_is_root || ev=unprivileged
     fi
-    cpb_find "${status}" "fs.${role}" "${ev}" "${msg}"
+    CPB_FIND_LEVEL="${level}" cpb_find "${status}" "fs.${role}" "${ev}" "${msg}"
 }
 
 # _cpb_fs_account <role> <dev> <nearest> <source> <options>: remember the

@@ -15,14 +15,117 @@
 
 readonly CPB_JOURNAL_STATES=' locked inventoried suspended drained stopped swapped_old swapped_new started verified resumed completed resuming_abort aborted rolling_back rolled_back rollback_failed app_recovery_failed '
 readonly CPB_JOURNAL_FINISHED=' completed rolled_back aborted '
+# Every permitted transition of architecture §13.1 ("from>to"). The same
+# state machine applies to every operation until P11A defines more.
+readonly CPB_JOURNAL_NEXT=' locked>inventoried inventoried>suspended suspended>drained suspended>resuming_abort drained>stopped drained>resuming_abort stopped>swapped_old stopped>rolling_back swapped_old>swapped_new swapped_old>rolling_back swapped_new>started swapped_new>rolling_back started>verified started>rolling_back verified>resumed resumed>completed resumed>app_recovery_failed resuming_abort>aborted rolling_back>rolled_back rolling_back>rollback_failed '
+readonly CPB_JOURNAL_OPERATIONS=' activate rollback recover '
+readonly CPB_JOURNAL_NAME_RE="^[${CPB_ALNUM}][${CPB_ALNUM}._-]{0,100}\$"
+readonly CPB_JOURNAL_MAX_BYTES=1048576
 
 CPB_JOURNAL_OPEN=() CPB_JOURNAL_EV=ok CPB_TREES_NEW=()
 
-# _cpb_recovery_journals: unfinished operations are manual work (exit 10).
+# _cpb_journal_parse <host file>: validate one journal conservatively
+# (CR-P04-003). Sets JR_PROBLEM (empty when valid), JR_OP, JR_BUILD and
+# JR_LAST (the last valid state). Never changes the file.
+_cpb_journal_parse() {
+    local f="$1" content size n=0 line key value prev=''
+    local -a records=()
+    JR_PROBLEM='' JR_OP='' JR_BUILD='' JR_LAST=''
+    size="$(stat -c %s -- "${f}")" || size=''
+    if [[ ! "${size}" =~ ^[${CPB_DIGIT}]+$ ]]; then
+        JR_PROBLEM='its size cannot be read'
+        return 0
+    fi
+    if ((size == 0)); then
+        JR_PROBLEM='empty journal: an operation began without a confirmed state'
+        return 0
+    fi
+    if ((size > CPB_JOURNAL_MAX_BYTES)); then
+        JR_PROBLEM="unexpectedly large journal (${size} bytes)"
+        return 0
+    fi
+    IFS= read -r -d '' content <"${f}" 2>/dev/null || :
+    if ((${#content} != size)); then
+        JR_PROBLEM='a NUL byte or unreadable content in the journal'
+        return 0
+    fi
+    if [[ "${content}" != *$'\n' ]]; then
+        JR_PROBLEM='incomplete final record (torn write): the last record has no line end'
+        return 0
+    fi
+    mapfile -t records <<<"${content%$'\n'}"
+    for line in "${records[@]}"; do
+        n=$((n + 1))
+        if [[ ! "${line}" =~ ^([${CPB_LOWER}_]{1,32})=(.*)$ ]]; then
+            JR_PROBLEM="malformed record ${n}"
+            return 0
+        fi
+        key="${BASH_REMATCH[1]}" value="${BASH_REMATCH[2]}"
+        case "${key}" in
+        operation)
+            if [[ "${CPB_JOURNAL_OPERATIONS}" != *" ${value} "* ]]; then
+                JR_PROBLEM="unknown operation ${value} in record ${n}"
+                return 0
+            fi
+            if [[ -n "${JR_OP}" && "${JR_OP}" != "${value}" ]]; then
+                JR_PROBLEM="contradictory operation records (${JR_OP}, ${value})"
+                return 0
+            fi
+            JR_OP="${value}"
+            ;;
+        build)
+            if [[ ! "${value}" =~ ^[${CPB_LOWER}${CPB_DIGIT}]{12,64}$ ]] || [[ -n "${JR_BUILD}" && "${JR_BUILD}" != "${value}" ]]; then
+                JR_PROBLEM="malformed or contradictory build record ${n}"
+                return 0
+            fi
+            JR_BUILD="${value}"
+            ;;
+        state)
+            if [[ "${CPB_JOURNAL_STATES}" != *" ${value} "* ]]; then
+                JR_PROBLEM="unknown state ${value} in record ${n}"
+                return 0
+            fi
+            if [[ -z "${prev}" ]]; then
+                if [[ "${value}" != locked ]]; then
+                    JR_PROBLEM="the journal does not start with state=locked (first state ${value})"
+                    return 0
+                fi
+            elif [[ "${CPB_JOURNAL_FINISHED} rollback_failed app_recovery_failed " == *" ${prev} "* ]]; then
+                JR_PROBLEM="state ${value} recorded after the terminal state ${prev}: contradictory end"
+                return 0
+            elif [[ "${CPB_JOURNAL_NEXT}" != *" ${prev}>${value} "* ]]; then
+                JR_PROBLEM="impossible transition ${prev} -> ${value} in record ${n}"
+                return 0
+            fi
+            prev="${value}" JR_LAST="${value}"
+            ;;
+        *)
+            JR_PROBLEM="unknown record ${key} in record ${n}"
+            return 0
+            ;;
+        esac
+    done
+    if [[ -z "${JR_OP}" ]]; then
+        JR_PROBLEM='no operation record'
+    elif [[ -z "${JR_LAST}" ]]; then
+        JR_PROBLEM='no recorded state'
+    fi
+}
+
+# _cpb_recovery_journals: unfinished or inconsistent operations are manual
+# work (exit 10); journals that cannot be read are missing required
+# evidence (exit 2). Every entry of the journal directory counts, hidden
+# ones included; nothing is changed.
 _cpb_recovery_journals() {
-    local dir="${CPB_STATE_DIR}/journal" h f id line op build last finished=0
+    local dir="${CPB_STATE_DIR}/journal" h f id finished=0 shown
+    local -a entries=()
     h="$(cpb_host_path "${dir}")"
     CPB_JOURNAL_OPEN=() CPB_JOURNAL_EV=ok
+    if [[ -L "${h}" || (-e "${h}" && ! -d "${h}") ]]; then
+        CPB_JOURNAL_OPEN+=(journal-directory)
+        cpb_find MANUAL recovery.journals malformed "${dir} is not a plain directory (a symbolic link or another object): the operation state cannot be established; inspect it before any further operation"
+        return 0
+    fi
     if [[ ! -e "${h}" ]]; then
         if [[ -e "$(cpb_host_path "${CPB_STATE_DIR}")" && ! -x "$(cpb_host_path "${CPB_STATE_DIR}")" ]]; then
             CPB_JOURNAL_EV=denied
@@ -37,35 +140,44 @@ _cpb_recovery_journals() {
         cpb_find UNVERIFIED recovery.journals denied "${dir} cannot be read: unfinished operations unverified, not assumed absent"
         return 0
     fi
-    for f in "${h}"/*; do
-        [[ -f "${f}" ]] || continue
+    for f in "${h}"/* "${h}"/.[!.]* "${h}"/..?*; do
+        [[ -e "${f}" || -L "${f}" ]] && entries+=("${f}")
+    done
+    for f in "${entries[@]}"; do
         id="${f##*/}"
-        if [[ ! -r "${f}" ]]; then
-            CPB_JOURNAL_EV=denied
-            cpb_find UNVERIFIED "recovery.journal:${id}" denied "journal ${id} cannot be read"
+        if [[ ! "${id}" =~ ${CPB_JOURNAL_NAME_RE} ]]; then
+            # an id that cannot be named safely in the report (CR-P04-016 is
+            # the general encoding of names; here it must never hide work)
+            shown="$(_cpb_log_sanitize "${id}")"
+            CPB_JOURNAL_OPEN+=(unnamed)
+            cpb_find MANUAL recovery.journal malformed "journal entry with an unexpected name '${shown}' in ${dir}: inspect it before any further operation"
             continue
         fi
-        op='' build='' last=''
-        while IFS= read -r line; do
-            case "${line}" in
-            operation=*) op="${line#*=}" ;;
-            build=*) build="${line#*=}" ;;
-            state=*) last="${line#*=}" ;;
-            esac
-        done <"${f}"
-        if [[ -z "${last}" || "${CPB_JOURNAL_STATES}" != *" ${last} "* ]]; then
+        if [[ -L "${f}" || ! -f "${f}" ]]; then
             CPB_JOURNAL_OPEN+=("${id}")
-            cpb_find MANUAL "recovery.journal:${id}" malformed "journal ${id} has $([[ -z "${last}" ]] && echo 'no recorded state' || echo "an unknown state ${last}"): the operation cannot be reconstructed; inspect it before any further operation"
-        elif [[ "${CPB_JOURNAL_FINISHED}" == *" ${last} "* ]]; then
+            cpb_find MANUAL "recovery.journal:${id}" malformed "${dir}/${id} is not a regular file: inspect it before any further operation"
+            continue
+        fi
+        if [[ ! -r "${f}" ]]; then
+            CPB_JOURNAL_EV=denied
+            cpb_find UNVERIFIED "recovery.journal:${id}" denied "journal ${id} cannot be read: its operation is unverified, not assumed finished"
+            continue
+        fi
+        _cpb_journal_parse "${f}"
+        if [[ -n "${JR_PROBLEM}" ]]; then
+            CPB_JOURNAL_OPEN+=("${id}")
+            cpb_state "recovery.journal.${id}" "${JR_OP:-unknown} invalid after ${JR_LAST:-no state}"
+            cpb_find MANUAL "recovery.journal:${id}" malformed "journal ${id}: ${JR_PROBLEM}; the operation cannot be reconstructed (last valid state ${JR_LAST:-none}); inspect it before any further operation; check changes nothing"
+        elif [[ "${CPB_JOURNAL_FINISHED}" == *" ${JR_LAST} "* ]]; then
             finished=$((finished + 1))
-            cpb_state "recovery.journal.${id}" "${op:-unknown} ${last}"
+            cpb_state "recovery.journal.${id}" "${JR_OP} ${JR_LAST}"
         else
             CPB_JOURNAL_OPEN+=("${id}")
-            cpb_state "recovery.journal.${id}" "${op:-unknown} ${last}"
-            cpb_find MANUAL "recovery.journal:${id}" present "unfinished ${op:-operation}${build:+ of build ${build}} at state ${last}: run recover (P11A) or the documented manual recovery; check changes nothing"
+            cpb_state "recovery.journal.${id}" "${JR_OP} ${JR_LAST}"
+            cpb_find MANUAL "recovery.journal:${id}" present "unfinished ${JR_OP}${JR_BUILD:+ of build ${JR_BUILD}} at state ${JR_LAST}: run recover (P11A) or the documented manual recovery; check changes nothing"
         fi
     done
-    cpb_find INFO recovery.journals ok "${finished} finished, ${#CPB_JOURNAL_OPEN[@]} unfinished in ${dir}"
+    cpb_find INFO recovery.journals ok "${finished} finished, ${#CPB_JOURNAL_OPEN[@]} unfinished or inconsistent in ${dir}"
 }
 
 # _cpb_recovery_trees: candidate, previous and failed trees next to the

@@ -166,7 +166,9 @@ journal() { put "var/lib/cwp-php-builder/journal/$1" "${@:2}"; }
 
 @test "recovery: an unfinished journal is PARTIAL_INSTALL with exit 10" {
     live_tree
-    journal op-20261221-1 'operation=activate' 'build=0123456789ab' 'state=locked' 'state=inventoried' 'state=stopped'
+    # a valid §13.1 sequence (contract migration, CR-P04-003: transitions are validated)
+    journal op-20261221-1 'operation=activate' 'build=0123456789ab' 'state=locked' 'state=inventoried' \
+        'state=suspended' 'state=drained' 'state=stopped'
     run_check
     assert_failure 10
     [[ "$(finding_line recovery.journal:op-20261221-1)" == 'MANUAL '*'activate'*'stopped'*recover* ]]
@@ -174,7 +176,8 @@ journal() { put "var/lib/cwp-php-builder/journal/$1" "${@:2}"; }
 }
 
 @test "recovery: a failed rollback journal needs the operator" {
-    journal op-2 'operation=activate' 'state=rolling_back' 'state=rollback_failed'
+    journal op-2 'operation=activate' 'state=locked' 'state=inventoried' 'state=suspended' 'state=drained' \
+        'state=stopped' 'state=rolling_back' 'state=rollback_failed'
     run_check
     assert_failure 10
     [[ "$(finding_line recovery.journal:op-2)" == 'MANUAL '*rollback_failed* ]]
@@ -182,9 +185,15 @@ journal() { put "var/lib/cwp-php-builder/journal/$1" "${@:2}"; }
 
 @test "recovery: finished journals are history, not work" {
     live_tree
-    journal op-1 'operation=activate' 'state=locked' 'state=completed'
-    journal op-2 'operation=rollback' 'state=rolled_back'
-    journal op-3 'operation=activate' 'state=aborted'
+    # complete §13.1 sequences (contract migration, CR-P04-003: the former
+    # shortcuts are impossible transitions and now need the operator)
+    journal op-1 'operation=activate' 'state=locked' 'state=inventoried' 'state=suspended' 'state=drained' \
+        'state=stopped' 'state=swapped_old' 'state=swapped_new' 'state=started' 'state=verified' \
+        'state=resumed' 'state=completed'
+    journal op-2 'operation=rollback' 'state=locked' 'state=inventoried' 'state=suspended' 'state=drained' \
+        'state=stopped' 'state=rolling_back' 'state=rolled_back'
+    journal op-3 'operation=activate' 'state=locked' 'state=inventoried' 'state=suspended' \
+        'state=resuming_abort' 'state=aborted'
     run_check
     assert_success
     [[ "$(finding_line recovery.journals)" == 'INFO '*'3 finished'* ]]
