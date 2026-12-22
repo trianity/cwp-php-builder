@@ -115,6 +115,10 @@ check_host() {
     put data/dnf/repolist 'appstream AlmaLinux 9 - AppStream' 'baseos AlmaLinux 9 - BaseOS' \
         'epel Extra Packages for Enterprise Linux 9'
     put data/dnf/available
+    put etc/yum.repos.d/almalinux-baseos.repo '[baseos]' 'name=AlmaLinux 9 - BaseOS' 'enabled=1'
+    put etc/yum.repos.d/almalinux-appstream.repo '[appstream]' 'name=AlmaLinux 9 - AppStream' 'enabled=1' \
+        '[appstream-debuginfo]' 'name=debug' 'enabled=0'
+    put etc/yum.repos.d/epel.repo '[epel]' 'name=EPEL 9' 'enabled = 1'
     local p
     for p in "${CHECK_PACKAGES[@]}" "${CHECK_RUNTIME[@]}"; do set_installed "${p}"; done
     set_installed vendor-libs 0:2.0-1 x86_64

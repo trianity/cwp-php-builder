@@ -98,6 +98,7 @@ setup() {
 
 @test "check cli: check creates, changes and deletes nothing in the host tree" {
     rm -rf "${ROOT}/var/lib/cwp-php-builder"
+    put data/dnf/calls # the fake dnf's own call log, excluded below
     local before after
     before="$(cd "${ROOT}" && find . -path ./data/dnf/calls -prune -o -printf '%p %y %m %s %T@\n' | sort)"
     run_check

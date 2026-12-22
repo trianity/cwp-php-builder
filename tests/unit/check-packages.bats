@@ -1,0 +1,196 @@
+#!/usr/bin/env bats
+# check: repositories and package state per selected package (AC-51):
+# installed and compatible, installed but incompatible, missing but
+# available, missing and unavailable, conflicting. Read-only: rpm queries
+# and cache-only dnf; no metadata refresh, no installation, no reinstall.
+
+bats_require_minimum_version 1.5.0
+
+setup() {
+    load test_helper
+    load check_helper
+    check_host
+}
+
+@test "packages: every installed selected package is installed and compatible" {
+    run_check
+    assert_success
+    local p
+    for p in "${CHECK_PACKAGES[@]}"; do
+        finding PASS "packages.${p}"
+        [[ "$(finding_line "packages.${p}")" == *'installed and compatible'* ]]
+    done
+    [[ "$(finding_line packages.install)" == *'none'* ]]
+}
+
+@test "packages: enabled repositories pass" {
+    run_check
+    finding PASS repositories.baseos
+    finding PASS repositories.appstream
+    finding PASS repositories.epel
+}
+
+@test "packages: an approved repository that is not enabled fails with the command, never enabled" {
+    put data/dnf/repolist 'appstream AlmaLinux 9 - AppStream' 'baseos AlmaLinux 9 - BaseOS'
+    run_check
+    assert_failure 2
+    finding FAIL repositories.epel
+    [[ "$(finding_line repositories.epel)" == *'dnf config-manager --set-enabled epel'* ]]
+    run grep -q -E 'config-manager|install|makecache' "${ROOT}/data/dnf/calls"
+    assert_failure
+}
+
+@test "packages: missing but available is listed for installation and does not fail" {
+    set_missing openssl-devel
+    set_available openssl-devel 1:3.5.1-1.el9 x86_64 appstream
+    run_check
+    assert_success
+    finding INFO packages.openssl-devel
+    [[ "$(finding_line packages.openssl-devel)" == *'missing but available'*appstream* ]]
+    [[ "$(finding_line packages.install)" == *openssl-devel* ]]
+}
+
+@test "packages: missing and unavailable fails naming the repository that should provide it" {
+    set_missing libsodium-devel
+    run_check
+    assert_failure 2
+    [[ "$(finding_line packages.libsodium-devel)" == 'FAIL '*'[absent] missing and unavailable'*epel* ]]
+}
+
+@test "packages: a package available only from an unlisted repository is unavailable" {
+    set_missing libsodium-devel
+    set_available libsodium-devel 1.0.20-1.el9 x86_64 vendor-repo
+    run_check
+    [[ "$(finding_line packages.libsodium-devel)" == 'FAIL '*'missing and unavailable'*vendor-repo* ]]
+}
+
+@test "packages: a package of another architecture is installed but incompatible" {
+    set_installed zlib-devel 0:1.2.11-40.el9 i686
+    run_check
+    assert_failure 2
+    [[ "$(finding_line packages.zlib-devel)" == 'FAIL '*'[incompatible] installed but incompatible'*i686* ]]
+}
+
+@test "packages: unsatisfied package dependencies make an installed package incompatible" {
+    set_verify c-client-devel 'Unsatisfied dependencies for c-client-devel-2007f-30.el9.x86_64:' \
+        '	c-client(x86-64) = 2007f-30.el9 is needed by (installed) c-client-devel-2007f-30.el9.x86_64'
+    run_check
+    [[ "$(finding_line packages.c-client-devel)" == 'FAIL '*'installed but incompatible'*'c-client(x86-64) = 2007f-30.el9'* ]]
+}
+
+@test "packages: two installed versions of one package are conflicting" {
+    put data/rpm/installed/openssl-devel 'openssl-devel|1:3.5.1-1.el9|x86_64' 'openssl-devel|1:3.2.2-6.el9|x86_64'
+    run_check
+    [[ "$(finding_line packages.openssl-devel)" == 'FAIL '*'conflicting versions'* ]]
+}
+
+@test "packages: an available package that needs another version of an installed package is conflicting" {
+    set_missing libsodium-devel
+    set_available libsodium-devel 1.0.20-1.el9 x86_64 epel
+    set_installed libsodium 0:1.0.18-8.el9
+    put data/dnf/requires/libsodium-devel 'libsodium(x86-64) = 1.0.20-1.el9' 'pkgconfig'
+    run_check
+    assert_failure 2
+    [[ "$(finding_line packages.libsodium-devel)" == 'FAIL '*'conflicting versions'*'libsodium(x86-64) = 1.0.20-1.el9'*'1.0.18-8.el9'* ]]
+}
+
+@test "packages: compatibility is judged from metadata, not from observed versions" {
+    set_installed openssl-devel 1:9.9.9-1.el9
+    run_check
+    finding PASS packages.openssl-devel
+}
+
+@test "packages: a second run with the same state gives the same package report" {
+    set_missing openssl-devel
+    set_available openssl-devel 1:3.5.1-1.el9 x86_64 appstream
+    run_check
+    local first
+    first="$(printf '%s\n' "${lines[@]}" | grep -E '^[A-Z]+ +(packages|repositories)\.')"
+    run_check
+    [[ "$(printf '%s\n' "${lines[@]}" | grep -E '^[A-Z]+ +(packages|repositories)\.')" == "${first}" ]]
+}
+
+@test "packages: dnf is only used cache-only and never to install, refresh or change anything" {
+    set_missing openssl-devel
+    set_available openssl-devel
+    run_check
+    local call
+    while IFS= read -r call; do
+        [[ " ${call} " == *' -C '* ]]
+        [[ "${call}" =~ (repolist|repoquery) ]]
+        [[ ! "${call}" =~ (install|upgrade|makecache|config-manager|remove|reinstall) ]]
+    done <"${ROOT}/data/dnf/calls"
+}
+
+@test "packages: without cached metadata a missing package fails as insufficient evidence" {
+    set_missing openssl-devel
+    put data/dnf/nocache
+    run_check
+    assert_failure 2
+    [[ "$(finding_line packages.openssl-devel)" == 'FAIL '*'[insufficient]'*'no cached repository metadata'* ]]
+    finding PASS packages.gcc
+}
+
+@test "packages: an unprivileged run reads repository configuration and never runs dnf" {
+    set_identity 1000
+    set_missing openssl-devel
+    run_check
+    [[ ! -e "${ROOT}/data/dnf/calls" ]]
+    [[ "$(finding_line repositories.epel)" == *'[unprivileged]'*'enabled in /etc/yum.repos.d'* ]]
+    [[ "$(finding_line packages.openssl-devel)" == 'UNVERIFIED '*'[unprivileged]'* ]]
+    finding PASS packages.gcc
+}
+
+@test "packages: a disabled repository section is not enabled for an unprivileged run" {
+    set_identity 1000
+    put etc/yum.repos.d/epel.repo '[epel]' 'name=EPEL 9' 'enabled=0'
+    run_check
+    finding FAIL repositories.epel
+}
+
+@test "packages: a missing rpm fails closed" {
+    remove_tool rpm
+    run_check
+    assert_failure 2
+    [[ "$(finding_line packages.rpm)" == 'FAIL '*'[tool-missing]'* ]]
+}
+
+@test "packages: a denied rpm database is reported as denied" {
+    fail_tool rpm 'error: cannot open Packages index using sqlite - Permission denied (13)'
+    run_check
+    [[ "$(finding_line packages.rpm)" == 'FAIL '*'[denied]'* ]]
+}
+
+@test "packages: malformed rpm output is reported as malformed" {
+    put data/rpm/installed/gcc 'this is not a package line'
+    run_check
+    [[ "$(finding_line packages.gcc)" == 'FAIL '*'[malformed]'* ]]
+}
+
+@test "packages: a missing dnf as root fails repository verification" {
+    remove_tool dnf
+    run_check
+    [[ "$(finding_line repositories.dnf)" == 'FAIL '*'[tool-missing]'* ]]
+}
+
+@test "packages: the package state is part of the pre-operation state" {
+    run_check
+    assert_line 'state packages.gcc=installed 0:1.0-1.el9 x86_64'
+    set_missing gcc
+    run_check
+    assert_line 'state packages.gcc=missing'
+}
+
+@test "packages: a repository that is not configured at all says so" {
+    set_identity 1000
+    rm -f "${ROOT}/etc/yum.repos.d/epel.repo"
+    run_check
+    [[ "$(finding_line repositories.epel)" == *'not configured'*'install its repository configuration'* ]]
+}
+
+@test "packages: an unprivileged run does not claim that nothing needs installing" {
+    set_identity 1000
+    set_missing openssl-devel
+    run_check
+    [[ "$(finding_line packages.install)" == *'not determined without root'* ]]
+}

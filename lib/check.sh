@@ -73,6 +73,10 @@ cpb_check_run() {
     cpb_platform_arch
     cpb_platform_resources
     cpb_platform_selinux
+    cpb_section repositories
+    cpb_packages_repositories
+    cpb_section packages
+    cpb_packages_state
 
     cpb_section state
     cpb_state_render
