@@ -61,9 +61,13 @@ LINE_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z (DEBUG|INFO|WAR
     refute_output --partial hunter2
     refute_output --partial s3
     refute_output --partial '=k'
-    assert_output --partial 'token=<redacted>'
-    assert_output --partial 'password=<redacted>'
-    assert_output --partial 'api_key=<redacted>'
+    # an unquoted value runs to the end of its line (P04-A2, CR-P04-017):
+    # the later keys are withheld with it, never shown
+    assert_output --regexp ' INFO fetch url token=<redacted>$'
+    run cpb_log_line INFO fetch 'url password=hunter2'
+    assert_output --regexp ' INFO fetch url password=<redacted>$'
+    run cpb_log_line INFO fetch 'url api_key=k'
+    assert_output --regexp ' INFO fetch url api_key=<redacted>$'
 }
 
 @test "log: the time is UTC whatever TZ says" {

@@ -143,3 +143,141 @@ leaky() {
     assert_failure 3
     [[ "${stderr}" != *EXAMPLE_ONLY* ]]
 }
+
+# --- P04-A2 (CR-P04-017): values with blanks, hyphens and line ends -------------
+
+# san <text>: the sanitized text in OUT
+san() { cpb_sanitize_to OUT "$1"; }
+
+@test "redaction: an option value of two words is redacted whole (re-review)" {
+    # as written to a log by "run: $*", the quotes are gone
+    san 'run: tool --token two EXAMPLE_ONLY'
+    [[ "${OUT}" == 'run: tool --token <redacted>' ]]
+    san 'run: tool --token "two EXAMPLE_ONLY" --prefix=/opt'
+    [[ "${OUT}" == 'run: tool --token <redacted> --prefix=/opt' ]]
+    # control: an option without a key word is untouched
+    san 'run: tool --prefix two words'
+    [[ "${OUT}" == 'run: tool --prefix two words' ]]
+}
+
+@test "redaction: an option value that starts with a hyphen is redacted (re-review)" {
+    san 'tool --password -EXAMPLE_ONLY-x --user root'
+    [[ "${OUT}" == 'tool --password <redacted>' ]]
+    san 'tool --Secret --EXAMPLE_ONLY'
+    [[ "${OUT}" == 'tool --Secret <redacted>' ]]
+}
+
+@test "redaction: unquoted values with blanks are redacted to the end of the line" {
+    san 'password=two EXAMPLE_ONLY words'
+    [[ "${OUT}" == 'password=<redacted>' ]]
+    san 'Api_Key: EXAMPLE_ONLY and more'
+    [[ "${OUT}" == 'Api_Key: <redacted>' ]]
+}
+
+@test "redaction: case, blanks and separators" {
+    local t
+    for t in 'PASSWORD=EXAMPLE_ONLY' 'PassWord = EXAMPLE_ONLY' $'password\t=\tEXAMPLE_ONLY' \
+        'password:=EXAMPLE_ONLY' 'password => EXAMPLE_ONLY' $'token:\tEXAMPLE_ONLY' \
+        $'--token\tEXAMPLE_ONLY' '"Secret" : "EXAMPLE_ONLY"' "'token'='EXAMPLE_ONLY'"; do
+        san "${t}"
+        [[ "${OUT}" != *EXAMPLE_ONLY* && "${OUT}" == *'<redacted>'* ]] || {
+            printf 'leaked: %q -> %s\n' "${t}" "${OUT}" >&2
+            return 1
+        }
+    done
+}
+
+@test "redaction: quoted values end at their own quote, escapes included" {
+    san 'password="EXAMPLE_ONLY \"inner\" words" user=root'
+    [[ "${OUT}" == 'password=<redacted> user=root' ]]
+    san "token='EXAMPLE_ONLY words' user=root"
+    [[ "${OUT}" == 'token=<redacted> user=root' ]]
+}
+
+@test "redaction: an unterminated quote is redacted to the end of the text" {
+    san 'password="EXAMPLE_ONLY never closed user=root'
+    [[ "${OUT}" == 'password=<redacted>' ]]
+    san $'password="EXAMPLE_ONLY\nsecond EXAMPLE_ONLY line'
+    [[ "${OUT}" == 'password=<redacted>' ]]
+}
+
+@test "redaction: a quoted secret over two lines is redacted in one text (re-review)" {
+    san $'password="EXAMPLE_ONLY first\nEXAMPLE_ONLY continued" after'
+    [[ "${OUT}" == 'password=<redacted> after' ]]
+}
+
+@test "redaction: a key at the end of a line takes the next line as its value" {
+    san $'password:\n  EXAMPLE_ONLY on the next line\nlast'
+    [[ "${OUT}" == 'password:\n  <redacted>\nlast' ]]
+}
+
+# multi <status>: a command whose secrets span lines
+multi() {
+    printf 'before\n'
+    printf 'password="EXAMPLE_ONLY first\n'
+    printf 'EXAMPLE_ONLY continued" tail\n'
+    printf -- '--token\n'
+    printf 'EXAMPLE_ONLY next line\n'
+    printf "api_key='EXAMPLE_ONLY\n"
+    printf "EXAMPLE_ONLY'\n"
+    printf 'after\n'
+    return "$1"
+}
+
+@test "redaction: a quoted secret split over lines is never persisted or replayed (re-review)" {
+    cpb_log_open "${LOG}"
+    local before
+    before="$(find "${BATS_TEST_TMPDIR}" "${TMPDIR:-/tmp}" -maxdepth 1 -type f -newer "${LOG}" 2>/dev/null | sort)"
+    run --separate-stderr cpb_log_run build multi 3
+    assert_failure 3
+    run grep -c EXAMPLE_ONLY "${LOG}"
+    assert_output 0
+    [[ "${stderr}" != *EXAMPLE_ONLY* ]]
+    grep -qx 'before' "${LOG}"
+    grep -qx 'password=<redacted> tail' "${LOG}"
+    grep -qx -- '--token\\n<redacted>' "${LOG}"
+    grep -qx 'after' "${LOG}"
+    # no temporary file was written: the filter streams into the log
+    run bash -c 'find "$1" "$2" -maxdepth 1 -type f -newer "$3" 2>/dev/null | grep -v -x -F "$3" | sort' _ \
+        "${BATS_TEST_TMPDIR}" "${TMPDIR:-/tmp}" "${LOG}"
+    # (bats keeps the captured stderr in its own separate-stderr-* file)
+    [[ "$(grep -v -E '/separate-stderr-[^/]*$' <<<"${output}" | grep -v -x -F -- "${before}")" == '' ]] || {
+        printf 'new files: %s\n' "${output}" >&2
+        return 1
+    }
+    run grep -rl EXAMPLE_ONLY "${BATS_TEST_TMPDIR}"
+    assert_failure
+}
+
+@test "redaction: the stream filter keeps the status and the line order" {
+    cpb_log_open "${LOG}"
+    run cpb_log_run build multi 0
+    assert_success
+    run grep -c EXAMPLE_ONLY "${LOG}"
+    assert_output 0
+    [[ "$(grep -n -x 'after' "${LOG}" | cut -d: -f1)" -gt "$(grep -n -x 'before' "${LOG}" | cut -d: -f1)" ]]
+}
+
+endless() {
+    printf 'password="EXAMPLE_ONLY never closed\n'
+    local i
+    for ((i = 0; i < 300; i++)); do printf 'EXAMPLE_ONLY line %s\n' "${i}"; done
+    return 5
+}
+
+@test "redaction: a secret value that never ends withholds the rest of the stream" {
+    cpb_log_open "${LOG}"
+    run --separate-stderr cpb_log_run build endless 5
+    assert_failure 5
+    run grep -c EXAMPLE_ONLY "${LOG}"
+    assert_output 0
+    grep -q 'a secret value does not end; the rest of this output is withheld' "${LOG}"
+}
+
+@test "redaction: a secret at the end of the stream without a line end is redacted" {
+    cpb_log_open "${LOG}"
+    run cpb_log_run build bash -c 'printf "token=\"EXAMPLE_ONLY open"'
+    assert_success
+    run grep -c EXAMPLE_ONLY "${LOG}"
+    assert_output 0
+}

@@ -30,23 +30,46 @@ _cpb_log_sanitize() {
 }
 
 # _cpb_log_filter: copy stdin to stdout line by line, sanitized; lines of a
-# private key block are dropped up to its END line. A last line without a
-# newline is kept.
+# private key block are dropped up to its END line. A line that ends
+# inside a secret value (an open quote, or a key whose value follows) is
+# held and joined with the next lines until the value ends, then
+# sanitized as one record; past CPB_REDACT_CARRY_LINES or
+# CPB_REDACT_CARRY_BYTES the rest of the stream is withheld. A last line
+# without a newline is kept. Nothing raw is written anywhere.
 _cpb_log_filter() {
-    local line clean inkey=0
+    local line clean inkey=0 carry='' held=0
     while IFS= read -r line || [[ -n "${line}" ]]; do
         if ((inkey == 1)); then
             [[ "${line}" =~ -----END\ [A-Z0-9\ ]*PRIVATE\ KEY----- ]] && inkey=0
             continue
         fi
-        if [[ "${line}" =~ ${CPB_SECRET_PEM_RE} ]]; then
+        if ((held == 0)) && [[ "${line}" =~ ${CPB_SECRET_PEM_RE} ]]; then
             printf '%s\n' '<redacted private key>'
             [[ "${line}" =~ -----END\ [A-Z0-9\ ]*PRIVATE\ KEY----- ]] || inkey=1
             continue
         fi
-        cpb_sanitize_to clean "${line}"
+        if ((held > 0)); then
+            carry+=$'\n'"${line}"
+        else
+            carry="${line}"
+        fi
+        held=$((held + 1))
+        if cpb_secret_open "${carry}"; then
+            if ((held < CPB_REDACT_CARRY_LINES && ${#carry} < CPB_REDACT_CARRY_BYTES)); then
+                continue
+            fi
+            printf '%s\n' '<redacted: a secret value does not end; the rest of this output is withheld>'
+            cat >/dev/null
+            return 0
+        fi
+        cpb_sanitize_to clean "${carry}"
         printf '%s\n' "${clean}"
+        carry='' held=0
     done
+    if ((held > 0)); then
+        cpb_sanitize_to clean "${carry}"
+        printf '%s\n' "${clean}"
+    fi
 }
 
 # cpb_log_line <level> <phase> <message...>: print one formatted line.
