@@ -370,3 +370,154 @@ EOF
     after="$(cd "${J}" && stat -c '%n %s %a %Y %i' -- * && sha256sum -- *)"
     [[ "${before}" == "${after}" ]]
 }
+
+# --- P04-A2: the journal grammar (lib/target.sh) --------------------------------
+# Each case pairs a valid history that passes (the control) with the same
+# history changed in exactly one record, which needs the operator. The
+# journal is never changed by check.
+
+ABORTED=(state=locked state=inventoried state=suspended state=resuming_abort state=aborted)
+ROLLED=(state=locked state=inventoried state=suspended state=drained state=stopped state=rolling_back state=rolled_back)
+
+# valid_then_manual <message part> <records...>: the control passes with
+# the valid history op-1; replacing op-1 by <records> needs the operator,
+# and the file is left unchanged.
+valid_then_manual() {
+    local part="$1" before
+    shift
+    run_check
+    assert_success
+    no_finding MANUAL recovery.journal
+    rm -f "${J}/op-1"
+    journal op-1 "$@"
+    before="$(
+        stat -c '%s %Y %i' "${J}/op-1"
+        sha256sum <"${J}/op-1"
+    )"
+    manual_journal op-1 "${part}"
+    [[ "$(
+        stat -c '%s %Y %i' "${J}/op-1"
+        sha256sum <"${J}/op-1"
+    )" == "${before}" ]]
+}
+
+@test "journal grammar: valid histories with and without a build record pass" {
+    journal op-1 operation=activate build=0123456789abcdef "${COMPLETE[@]}"
+    journal op-2 operation=rollback "${ROLLED[@]}"
+    journal op-3 operation=recover build=abcdefabcdef "${ABORTED[@]}"
+    run_check
+    assert_success
+    [[ "$(finding_line recovery.journals)" == 'INFO '*'3 finished'* ]]
+}
+
+@test "journal grammar: a build record after a terminal state needs the operator (re-review afterbuild)" {
+    journal op-1 operation=activate "${ABORTED[@]}"
+    valid_then_manual 'record 7 recorded after the terminal state aborted' \
+        operation=activate "${ABORTED[@]}" build=abcdef123456
+}
+
+@test "journal grammar: a repeated operation after a terminal state needs the operator (re-review again)" {
+    journal op-1 operation=activate "${COMPLETE[@]}"
+    valid_then_manual 'recorded after the terminal state completed' \
+        operation=activate "${COMPLETE[@]}" operation=activate
+}
+
+@test "journal grammar: any record after a terminal state needs the operator" {
+    journal op-1 operation=rollback "${ROLLED[@]}"
+    valid_then_manual 'recorded after the terminal state rolled_back' \
+        operation=rollback "${ROLLED[@]}" 'garbage'
+}
+
+@test "journal grammar: an operation value of two words needs the operator (re-review twoops)" {
+    journal op-1 operation=activate "${COMPLETE[@]}"
+    valid_then_manual 'malformed operation in record 1' \
+        'operation=activate rollback' "${COMPLETE[@]}"
+}
+
+@test "journal grammar: an operation name that is not approved needs the operator" {
+    journal op-1 operation=activate "${COMPLETE[@]}"
+    valid_then_manual 'unknown operation activation in record 1' operation=activation "${COMPLETE[@]}"
+}
+
+@test "journal grammar: an operation value with surrounding blanks needs the operator" {
+    journal op-1 operation=activate "${COMPLETE[@]}"
+    valid_then_manual 'malformed operation in record 1' 'operation=activate ' "${COMPLETE[@]}"
+}
+
+@test "journal grammar: a duplicate operation record needs the operator" {
+    journal op-1 operation=activate "${COMPLETE[@]}"
+    valid_then_manual 'duplicate or contradictory operation records (record 2)' \
+        operation=activate operation=activate "${COMPLETE[@]}"
+}
+
+@test "journal grammar: a record before the operation record needs the operator" {
+    journal op-1 operation=activate build=0123456789ab "${COMPLETE[@]}"
+    valid_then_manual 'no operation record before record 1 (build)' \
+        build=0123456789ab operation=activate "${COMPLETE[@]}"
+}
+
+@test "journal grammar: a duplicate or misplaced build record needs the operator" {
+    journal op-1 operation=activate build=0123456789ab "${COMPLETE[@]}"
+    valid_then_manual 'build record 3 outside the header' \
+        operation=activate build=0123456789ab build=0123456789ab "${COMPLETE[@]}"
+    rm -f "${J}/op-1"
+    journal op-1 operation=activate state=locked build=0123456789ab state=inventoried
+    manual_journal op-1 'build record 3 outside the header'
+}
+
+@test "journal grammar: a build id that is not lowercase hexadecimal needs the operator" {
+    journal op-1 operation=activate build=0123456789ab "${COMPLETE[@]}"
+    valid_then_manual 'malformed build record 2' operation=activate build=0123456789xyz "${COMPLETE[@]}"
+}
+
+@test "journal grammar: a malformed record after valid records needs the operator" {
+    journal op-1 operation=activate "${COMPLETE[@]}"
+    valid_then_manual 'malformed record 6' \
+        operation=activate state=locked state=inventoried state=suspended state=drained 'State=stopped' \
+        state=swapped_old state=swapped_new state=started state=verified state=resumed state=completed
+}
+
+@test "journal grammar: an illegal transition late in the history needs the operator" {
+    journal op-1 operation=activate "${COMPLETE[@]}"
+    valid_then_manual 'impossible transition verified -> completed in record 11' \
+        operation=activate state=locked state=inventoried state=suspended state=drained state=stopped \
+        state=swapped_old state=swapped_new state=started state=verified state=completed
+}
+
+@test "journal grammar: contradictory terminal evidence needs the operator" {
+    journal op-1 operation=activate "${COMPLETE[@]}"
+    valid_then_manual 'recorded after the terminal state completed' \
+        operation=activate "${COMPLETE[@]}" state=rolled_back
+}
+
+@test "journal grammar: an incomplete final record after a valid terminal state needs the operator" {
+    journal op-1 operation=activate "${COMPLETE[@]}"
+    run_check
+    assert_success
+    printf 'state=compl' >>"${J}/op-1"
+    manual_journal op-1 'incomplete final record'
+}
+
+@test "journal grammar: an unknown record type after a valid history needs the operator" {
+    journal op-1 operation=activate "${COMPLETE[@]}"
+    valid_then_manual 'unknown record note in record 2' operation=activate note=x "${COMPLETE[@]}"
+}
+
+@test "journal grammar: a terminal failure state is valid but needs the operator, never success" {
+    journal op-1 operation=rollback state=locked state=inventoried state=suspended state=drained state=stopped \
+        state=rolling_back state=rollback_failed
+    run_check
+    assert_failure 10
+    [[ "$(finding_line recovery.journal:op-1)" == 'MANUAL '*'rollback_failed'* ]]
+}
+
+@test "journal grammar: an unreadable journal next to a valid one is missing evidence, not manual work" {
+    ((EUID != 0)) || skip 'root reads any file'
+    journal op-1 operation=activate "${COMPLETE[@]}"
+    journal op-2 operation=activate "${COMPLETE[@]}"
+    chmod 000 "${J}/op-2"
+    run_check
+    assert_failure 2
+    finding UNVERIFIED recovery.journal:op-2
+    no_finding MANUAL recovery.journal
+}

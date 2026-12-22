@@ -18,24 +18,40 @@ readonly CPB_JOURNAL_FINISHED=' completed rolled_back aborted '
 # Every permitted transition of architecture §13.1 ("from>to"). The same
 # state machine applies to every operation until P11A defines more.
 readonly CPB_JOURNAL_NEXT=' locked>inventoried inventoried>suspended suspended>drained suspended>resuming_abort drained>stopped drained>resuming_abort stopped>swapped_old stopped>rolling_back swapped_old>swapped_new swapped_old>rolling_back swapped_new>started swapped_new>rolling_back started>verified started>rolling_back verified>resumed resumed>completed resumed>app_recovery_failed resuming_abort>aborted rolling_back>rolled_back rolling_back>rollback_failed '
-readonly CPB_JOURNAL_OPERATIONS=' activate rollback recover '
 readonly CPB_JOURNAL_NAME_RE="^[${CPB_ALNUM}][${CPB_ALNUM}._-]{0,100}\$"
 readonly CPB_JOURNAL_MAX_BYTES=1048576
 
 CPB_JOURNAL_OPEN=() CPB_JOURNAL_EV=ok CPB_TREES_NEW=()
 
-# _cpb_journal_parse <host file>: validate one journal conservatively
-# (CR-P04-003). Sets JR_PROBLEM (empty when valid), JR_OP, JR_BUILD and
-# JR_LAST (the last valid state). Never changes the file.
+# Journal grammar (CR-P04-003, P04-A2). The approved format for the
+# mutating phases; every byte of a journal is accounted for:
+#   journal   = header state-log
+#   header    = "operation=" OPERATION LF [ "build=" BUILD LF ]
+#   state-log = "state=locked" LF { "state=" STATE LF }
+#   OPERATION = "activate" | "rollback" | "recover"   (the whole value)
+#   BUILD     = 12 to 64 lowercase hexadecimal digits
+#   STATE     = one of CPB_JOURNAL_STATES
+# Every state after the first follows a transition of CPB_JOURNAL_NEXT
+# (architecture §13.1), and nothing at all follows a terminal state
+# (completed, rolled_back, aborted, rollback_failed,
+# app_recovery_failed): a terminal state never hides later records. The
+# whole file ends with LF and is at most 1 MiB without NUL bytes. A later
+# phase that needs more records extends this grammar explicitly.
+readonly CPB_JOURNAL_TERMINAL=' completed rolled_back aborted rollback_failed app_recovery_failed '
+
+# _cpb_journal_parse <host file>: validate one journal against the
+# grammar. Sets JR_PROBLEM (empty when valid), JR_OP, JR_BUILD and JR_LAST
+# (the last valid state). Never changes the file and never skips a record.
 _cpb_journal_parse() {
-    local f="$1" content size n=0 line key value prev=''
+    local f="$1" content size n=0 line key value prev='' phase=start
     local -a records=()
     JR_PROBLEM='' JR_OP='' JR_BUILD='' JR_LAST=''
     size="$(stat -c %s -- "${f}")" || size=''
-    if [[ ! "${size}" =~ ^[${CPB_DIGIT}]+$ ]]; then
+    if [[ ! "${size}" =~ ^[${CPB_DIGIT}]{1,12}$ ]]; then
         JR_PROBLEM='its size cannot be read'
         return 0
     fi
+    size=$((10#${size}))
     if ((size == 0)); then
         JR_PROBLEM='empty journal: an operation began without a confirmed state'
         return 0
@@ -56,33 +72,53 @@ _cpb_journal_parse() {
     mapfile -t records <<<"${content%$'\n'}"
     for line in "${records[@]}"; do
         n=$((n + 1))
+        if [[ "${phase}" == terminal ]]; then
+            JR_PROBLEM="record ${n} recorded after the terminal state ${prev}: contradictory end"
+            return 0
+        fi
         if [[ ! "${line}" =~ ^([${CPB_LOWER}_]{1,32})=(.*)$ ]]; then
             JR_PROBLEM="malformed record ${n}"
             return 0
         fi
         key="${BASH_REMATCH[1]}" value="${BASH_REMATCH[2]}"
-        case "${key}" in
-        operation)
-            if [[ "${CPB_JOURNAL_OPERATIONS}" != *" ${value} "* ]]; then
-                JR_PROBLEM="unknown operation ${value} in record ${n}"
+        case "${phase}:${key}" in
+        start:operation)
+            if [[ ! "${value}" =~ ^(activate|rollback|recover)$ ]]; then
+                if [[ "${value}" =~ ^[${CPB_LOWER}_]{1,32}$ ]]; then
+                    JR_PROBLEM="unknown operation ${value} in record ${n}"
+                else
+                    JR_PROBLEM="malformed operation in record ${n} (exactly one of activate, rollback, recover)"
+                fi
                 return 0
             fi
-            if [[ -n "${JR_OP}" && "${JR_OP}" != "${value}" ]]; then
-                JR_PROBLEM="contradictory operation records (${JR_OP}, ${value})"
-                return 0
-            fi
-            JR_OP="${value}"
+            JR_OP="${value}" phase=header
             ;;
-        build)
-            if [[ ! "${value}" =~ ^[${CPB_LOWER}${CPB_DIGIT}]{12,64}$ ]] || [[ -n "${JR_BUILD}" && "${JR_BUILD}" != "${value}" ]]; then
-                JR_PROBLEM="malformed or contradictory build record ${n}"
+        start:*)
+            JR_PROBLEM="no operation record before record ${n} (${key}): the journal must start with operation="
+            return 0
+            ;;
+        header:build)
+            if [[ ! "${value}" =~ ^[0123456789abcdef]{12,64}$ ]]; then
+                JR_PROBLEM="malformed build record ${n}"
                 return 0
             fi
-            JR_BUILD="${value}"
+            JR_BUILD="${value}" phase=build
             ;;
-        state)
+        header:operation | build:operation | states:operation)
+            JR_PROBLEM="duplicate or contradictory operation records (record ${n})"
+            return 0
+            ;;
+        build:build | states:build)
+            JR_PROBLEM="build record ${n} outside the header: duplicate or misplaced build"
+            return 0
+            ;;
+        header:state | build:state | states:state)
             if [[ "${CPB_JOURNAL_STATES}" != *" ${value} "* ]]; then
-                JR_PROBLEM="unknown state ${value} in record ${n}"
+                if [[ "${value}" =~ ^[${CPB_LOWER}_]{1,32}$ ]]; then
+                    JR_PROBLEM="unknown state ${value} in record ${n}"
+                else
+                    JR_PROBLEM="malformed state in record ${n}"
+                fi
                 return 0
             fi
             if [[ -z "${prev}" ]]; then
@@ -90,14 +126,12 @@ _cpb_journal_parse() {
                     JR_PROBLEM="the journal does not start with state=locked (first state ${value})"
                     return 0
                 fi
-            elif [[ "${CPB_JOURNAL_FINISHED} rollback_failed app_recovery_failed " == *" ${prev} "* ]]; then
-                JR_PROBLEM="state ${value} recorded after the terminal state ${prev}: contradictory end"
-                return 0
             elif [[ "${CPB_JOURNAL_NEXT}" != *" ${prev}>${value} "* ]]; then
                 JR_PROBLEM="impossible transition ${prev} -> ${value} in record ${n}"
                 return 0
             fi
-            prev="${value}" JR_LAST="${value}"
+            prev="${value}" JR_LAST="${value}" phase=states
+            [[ "${CPB_JOURNAL_TERMINAL}" != *" ${value} "* ]] || phase=terminal
             ;;
         *)
             JR_PROBLEM="unknown record ${key} in record ${n}"
@@ -105,11 +139,7 @@ _cpb_journal_parse() {
             ;;
         esac
     done
-    if [[ -z "${JR_OP}" ]]; then
-        JR_PROBLEM='no operation record'
-    elif [[ -z "${JR_LAST}" ]]; then
-        JR_PROBLEM='no recorded state'
-    fi
+    [[ -n "${JR_LAST}" ]] || JR_PROBLEM='no recorded state'
 }
 
 # _cpb_recovery_journals: unfinished or inconsistent operations are manual
