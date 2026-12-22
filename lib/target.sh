@@ -309,15 +309,89 @@ _cpb_target_manifest() {
     while IFS= read -r line; do
         [[ "${line}" =~ ^([0-9a-f]{64})\ \ (/.+)$ ]] && got[${BASH_REMATCH[2]}]="${BASH_REMATCH[1]}"
     done <<<"${CPB_OUT}"
-    local -a diff=()
+    # a file that exists but could not be hashed is unverified, never a
+    # mismatch; a missing or differing file is a confirmed contradiction
+    # (CR-P04A-002)
+    local -a diff=() unread=()
     for path in "${paths[@]}"; do
-        [[ "${got[${path}]:-}" == "${want[${path}]}" ]] || diff+=("${path}")
+        if [[ -z "${got[${path}]:-}" ]]; then
+            if [[ -e "$(cpb_host_path "${path}")" || -L "$(cpb_host_path "${path}")" ]]; then
+                unread+=("${path}")
+            else
+                diff+=("${path}")
+            fi
+        elif [[ "${got[${path}]}" != "${want[${path}]}" ]]; then
+            diff+=("${path}")
+        fi
     done
-    if ((${#diff[@]} == 0)); then
-        MF_RESULT=match
-    else
+    if ((${#diff[@]} > 0)); then
         MF_RESULT=mismatch
         MF_DETAIL="${#diff[@]} of ${MF_COUNT} files differ or are missing: ${diff[*]:0:5}"
+    elif ((${#unread[@]} > 0)); then
+        MF_RESULT=unverified
+        MF_DETAIL="${#unread[@]} of ${MF_COUNT} files could not be read: ${unread[*]:0:5}"
+    else
+        MF_RESULT=match
+    fi
+}
+
+# _cpb_target_usable <fpm>: passive usability of the runtime, without
+# executing it (CR-P04A-001). USE is usable (passively consistent, never
+# "functionally validated": check executes no program), unusable
+# (confirmed: not a regular file, no execute permission, unsafe owner or
+# mode of the file or of a directory above it, a noexec mount) or
+# unverified (evidence missing or unreadable); USE_DETAIL says why.
+_cpb_target_usable() {
+    local fpm="$1" comp='' part uid mode type opts
+    local -a parts=()
+    USE=usable USE_DETAIL=''
+    IFS=/ read -r -a parts <<<"${fpm#/}"
+    for part in '' "${parts[@]}"; do
+        [[ -n "${part}" || -z "${comp}" ]] || continue
+        comp="${comp%/}/${part}"
+        if ! cpb_capture stat -c '%u|%a|%F' -- "${comp}"; then
+            USE=unverified USE_DETAIL="${comp} cannot be examined ($(cpb_obs_detail))"
+            return 0
+        fi
+        IFS='|' read -r uid mode type <<<"${CPB_OUT%%$'\n'*}"
+        if [[ ! "${uid}" =~ ^[${CPB_DIGIT}]{1,10}$ || ! "${mode}" =~ ^[0-7]{1,4}$ ]]; then
+            USE=unverified USE_DETAIL="${comp}: unexpected stat output"
+            return 0
+        fi
+        if [[ "${comp}" == "${fpm}" ]]; then
+            if [[ "${type}" != 'regular file' ]]; then
+                USE=unusable USE_DETAIL="${fpm} is a ${type}, not a regular file"
+            elif ((! (8#${mode} & 8#111))); then
+                USE=unusable USE_DETAIL="${fpm} has no execute permission (mode ${mode})"
+            elif [[ "${uid}" != 0 ]]; then
+                USE=unusable USE_DETAIL="${fpm} is owned by UID ${uid}, not by root"
+            elif ((8#${mode} & 8#022)); then
+                USE=unusable USE_DETAIL="${fpm} is writable by group or others (mode ${mode})"
+            fi
+            [[ "${USE}" == usable ]] || return 0
+        elif [[ "${type}" == 'symbolic link' ]]; then
+            USE=unverified USE_DETAIL="${comp} is a symbolic link: the path of ${fpm} is not established passively"
+            return 0
+        elif [[ "${type}" != directory ]]; then
+            USE=unusable USE_DETAIL="${comp} is not a directory (${type})"
+            return 0
+        elif [[ "${uid}" != 0 ]]; then
+            USE=unusable USE_DETAIL="${comp} above the runtime is owned by UID ${uid}, not by root"
+            return 0
+        elif ((8#${mode} & 8#022)) && ! ((8#${mode} & 8#1000)); then
+            USE=unusable USE_DETAIL="${comp} above the runtime is writable by group or others (mode ${mode})"
+            return 0
+        fi
+    done
+    if ! cpb_capture findmnt -n -r -o TARGET,SOURCE,FSTYPE,OPTIONS,MAJ:MIN -T "${fpm}"; then
+        USE=unverified USE_DETAIL="the mount of ${fpm} cannot be read ($(cpb_obs_detail))"
+        return 0
+    fi
+    read -r _ _ _ opts _ <<<"${CPB_OUT%%$'\n'*}"
+    if [[ -z "${opts}" ]]; then
+        USE=unverified USE_DETAIL="the mount of ${fpm}: unexpected findmnt output"
+    elif [[ ",${opts}," == *,noexec,* ]]; then
+        USE=unusable USE_DETAIL="${fpm} is on a noexec mount (${opts})"
     fi
 }
 
@@ -378,42 +452,54 @@ cpb_target_discover() {
             fi
         fi
     else
-        local owner=''
+        local owner='' known=0
         if cpb_capture rpm -qf --qf '%{NAME}\n' -- "${fpm}"; then owner="${CPB_OUT%%$'\n'*}"; fi
+        # passive (CR-P04-001): the runtime is never executed
+        if cpb_php_build_info "${fpm}"; then
+            known=1 version="PHP ${PB_VERSION} (${PB_SOURCE})"
+            cpb_state target.version "PHP ${PB_VERSION}"
+        fi
+        _cpb_target_usable "${fpm}"
+        # confirmed contradictions first, whatever the version evidence
+        # (CR-P04A-002): a version that cannot be read never hides them
         if [[ -n "${owner}" ]]; then
             class=INCONSISTENT reason="${fpm} is owned by the package ${owner}; package-owned files are never taken over"
-        elif ! cpb_php_build_info "${fpm}"; then
-            # passive (CR-P04-001): the runtime is never executed
+        elif [[ "${MF_RESULT}" == mismatch ]]; then
+            class=INCONSISTENT reason="the builder manifest does not match: ${MF_DETAIL}"
+        elif [[ "${MF_RESULT}" == malformed ]]; then
+            class=INCONSISTENT reason="the builder manifest ${mfile} is malformed (${MF_DETAIL})"
+        elif [[ "${USE}" == unusable ]]; then
+            class=INCONSISTENT reason="the runtime is not usable: ${USE_DETAIL} (found without executing it)"
+        elif ((known == 0)); then
             cpb_state target.state UNKNOWN
             cpb_find UNVERIFIED target.state "$([[ "${PB_EV}" == absent ]] && echo insufficient || echo "${PB_EV}")" \
-                "runtime ${fpm} present, but its version is not established passively: no readable ${prefix}/bin/php-config or php_version.h (check executes no program), so the installation state cannot be classified"
+                "runtime ${fpm} present, but its version is not established passively: no readable ${prefix}/bin/php-config or php_version.h (check executes no program), so the installation state cannot be classified; manifest ${MF_RESULT}${USE_DETAIL:+; ${USE_DETAIL}}"
             return 0
+        elif [[ "${PB_VERSION%.*}" != "${want}" ]]; then
+            class=INCONSISTENT reason="${version} at ${prefix} but the target is ${want}"
         else
-            local minor="${PB_VERSION%.*}"
-            version="PHP ${PB_VERSION} (${PB_SOURCE})"
-            cpb_state target.version "PHP ${PB_VERSION}"
-            if [[ "${minor}" != "${want}" ]]; then
-                class=INCONSISTENT reason="${version} at ${prefix} but the target is ${want}"
-            else
-                case "${MF_RESULT}" in
-                match) class=EXISTING_MANAGED_BUILD reason="${MF_COUNT} files match the builder manifest ${mfile}" ;;
-                mismatch) class=INCONSISTENT reason="the builder manifest does not match: ${MF_DETAIL}" ;;
-                malformed) class=INCONSISTENT reason="the builder manifest ${mfile} is malformed (${MF_DETAIL})" ;;
-                absent | denied)
-                    _cpb_target_running "${fpm}" "${mainpid}" || unproven=1
-                    if [[ -e "$(cpb_host_path "$(cpb_get PHP_FPM_POOL_DIR)/cwpsvc.conf")" || -e "$(cpb_host_path "$(cpb_get PHP_FPM_POOL_DIR)/users.conf")" ]]; then
-                        class=EXISTING_CWP_BUILD reason="CWP selector configuration (users.conf, cwpsvc.conf), no builder manifest"
-                    else
-                        class=EXISTING_CUSTOM_BUILD reason="neither CWP traces nor a builder manifest"
-                    fi
-                    if [[ -n "${unproven}" ]]; then
-                        reason+="; runnable not established passively: no matching manifest and no running master of ${fpm} (check executes no program)"
-                    else
-                        reason+="; runnable: master process ${mainpid} runs ${fpm}"
-                    fi
-                    ;;
-                *) class=EXISTING_CUSTOM_BUILD reason="the manifest could not be verified (${MF_RESULT})" provisional=1 ;;
-                esac
+            case "${MF_RESULT}" in
+            match) class=EXISTING_MANAGED_BUILD reason="${MF_COUNT} files match the builder manifest ${mfile}" ;;
+            absent | denied)
+                _cpb_target_running "${fpm}" "${mainpid}" || unproven=1
+                if [[ -e "$(cpb_host_path "$(cpb_get PHP_FPM_POOL_DIR)/cwpsvc.conf")" || -e "$(cpb_host_path "$(cpb_get PHP_FPM_POOL_DIR)/users.conf")" ]]; then
+                    class=EXISTING_CWP_BUILD reason="CWP selector configuration (users.conf, cwpsvc.conf), no builder manifest"
+                else
+                    class=EXISTING_CUSTOM_BUILD reason="neither CWP traces nor a builder manifest"
+                fi
+                if [[ -n "${unproven}" ]]; then
+                    reason+="; runnable not established passively: no matching manifest and no running master of ${fpm} (check executes no program)"
+                else
+                    reason+="; runnable: master process ${mainpid} runs ${fpm}"
+                fi
+                ;;
+            *) class=EXISTING_CUSTOM_BUILD reason="the manifest could not be verified (${MF_RESULT}${MF_DETAIL:+: ${MF_DETAIL}})" provisional=1 ;;
+            esac
+            if [[ "${USE}" == unverified ]]; then
+                reason+="; usability unverified: ${USE_DETAIL}"
+                unproven=1
+            elif [[ "${class}" == EXISTING_* ]]; then
+                reason+="; passively consistent (type, permissions, owner, path and mount), not functionally validated"
             fi
         fi
     fi

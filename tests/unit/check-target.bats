@@ -162,15 +162,16 @@ running_master() {
     [[ "$(finding_line target.state)" == *INCONSISTENT*'owned by the package vendor-php85'* ]]
 }
 
-# Contract migration (CR-P04-001): no target binary is executed at all, so
-# an unsafe directory no longer needs its own refusal; it is still never
-# executed.
+# Contract migration (CR-P04-001): no target binary is executed at all.
+# P04-A2 (CR-P04A-001): the unsafe directory is itself a confirmed reason
+# the runtime cannot be trusted: MANUAL, exit 10, and still never executed.
 @test "target: a target binary in a directory others can write is never executed" {
     live_tree
     put data/stat "${P}/sbin|0|0|777|directory|-"
     run_check
+    assert_failure 10
     [[ ! -e "${ROOT}/data/sentinel/php" ]]
-    [[ "$(finding_line target.state)" == *'PHP 8.5.13 (php-config)'* ]]
+    [[ "$(finding_line target.state)" == 'MANUAL '*"${P}/sbin above the runtime is writable by group or others"*'PHP 8.5.13 (php-config)'* ]]
 }
 
 @test "target: a candidate without a live tree is PARTIAL_INSTALL and leads to recover" {
@@ -300,4 +301,186 @@ running_master() {
     run_check
     after="$(cd "${ROOT}" && find . \( -path ./data/dnf -o -path ./data/rpm/calls \) -prune -o -printf '%p %m %s %T@\n' | sort)"
     [[ "${before}" == "${after}" ]]
+}
+
+# --- P04-A2 CR-P04A-001: passive usability of the runtime -----------------------
+# Differential: the same managed installation (same files, same digests,
+# same version evidence) differs in one property only. Nothing is executed.
+
+managed() {
+    live_tree
+    target_unit
+    manifest "${P}/sbin/php-fpm" "${P}/bin/php"
+}
+
+# usable_baseline: the positive control of each differential test
+usable_baseline() {
+    run_check
+    assert_success
+    [[ "$(finding_line target.state)" == 'PASS '*EXISTING_MANAGED_BUILD*'passively consistent'*'not functionally validated'* ]]
+}
+
+# broken <detail part>: MANUAL INCONSISTENT with exit 10, nothing executed
+broken() {
+    run_check
+    assert_failure 10
+    [[ "$(finding_line target.state)" == 'MANUAL '*'INCONSISTENT: the runtime is not usable: '*"$1"* ]] || {
+        printf 'got: %s\n' "$(finding_line target.state)" >&2
+        return 1
+    }
+    [[ ! -e "${ROOT}/data/sentinel/php" ]]
+}
+
+@test "target usability: a managed runtime without execute permission is INCONSISTENT (re-review)" {
+    managed
+    usable_baseline
+    local digest
+    digest="$(sha256sum <"${ROOT}${P}/sbin/php-fpm")"
+    chmod 0644 "${ROOT}${P}/sbin/php-fpm"
+    [[ "$(sha256sum <"${ROOT}${P}/sbin/php-fpm")" == "${digest}" ]]
+    broken "${P}/sbin/php-fpm has no execute permission (mode 644)"
+    # restoring only the mode restores success
+    chmod 0755 "${ROOT}${P}/sbin/php-fpm"
+    usable_baseline
+}
+
+@test "target usability: a runtime that is not a regular file is INCONSISTENT" {
+    managed
+    usable_baseline
+    put data/stat "${P}/sbin/php-fpm|0|0|755|fifo|-"
+    broken 'is a fifo, not a regular file'
+    put data/stat "${P}/sbin/php-fpm|0|0|777|symbolic link|-"
+    broken 'is a symbolic link, not a regular file'
+    rm -f "${ROOT}/data/stat"
+    usable_baseline
+}
+
+@test "target usability: a runtime of another owner or writable by others is INCONSISTENT" {
+    managed
+    put data/stat "${P}/sbin/php-fpm|1001|0|755|regular file|-"
+    broken 'is owned by UID 1001, not by root'
+    put data/stat "${P}/sbin/php-fpm|0|0|757|regular file|-"
+    broken 'is writable by group or others (mode 757)'
+    rm -f "${ROOT}/data/stat"
+    usable_baseline
+}
+
+@test "target usability: a directory above the runtime that others can write is INCONSISTENT" {
+    managed
+    put data/stat "${P}/sbin|0|0|777|directory|-"
+    broken "${P}/sbin above the runtime is writable by group or others (mode 777)"
+    put data/stat "/opt/alt|1001|0|755|directory|-"
+    broken '/opt/alt above the runtime is owned by UID 1001'
+    rm -f "${ROOT}/data/stat"
+    usable_baseline
+}
+
+@test "target usability: a runtime on a noexec mount is INCONSISTENT" {
+    managed
+    add data/mounts '/opt/alt|/dev/vdc1|xfs|rw,nosuid,noexec|253:5|10737418240|10000000000|1000000|900000'
+    broken 'is on a noexec mount (rw,nosuid,noexec)'
+    sed -i 's/rw,nosuid,noexec/rw,nosuid/' "${ROOT}/data/mounts"
+    usable_baseline
+}
+
+@test "target usability: unreadable usability evidence is unverified, never success or manual" {
+    managed
+    fail_tool findmnt 'findmnt: synthetic failure'
+    run_check
+    assert_failure 2
+    [[ "$(finding_line target.state)" == 'UNVERIFIED '*'provisional EXISTING_MANAGED_BUILD'*'usability unverified: the mount of '*'cannot be read'* ]]
+    rm -f "${ROOT}/data/fail/findmnt"
+    put data/stat "/opt|0|0|755|symbolic link|-"
+    run_check
+    assert_failure 2
+    [[ "$(finding_line target.state)" == 'UNVERIFIED '*'usability unverified: /opt is a symbolic link'* ]]
+}
+
+@test "target usability: a broken runtime of an unknown version is still INCONSISTENT" {
+    managed
+    rm -f "${ROOT}${P}/bin/php-config"
+    run_check
+    assert_failure 2
+    [[ "$(finding_line target.state)" == 'UNVERIFIED '*'version is not established passively'*'manifest match'* ]]
+    chmod 0644 "${ROOT}${P}/sbin/php-fpm"
+    broken 'has no execute permission (mode 644)'
+}
+
+# --- P04-A2 CR-P04A-002: a missing version never hides a contradiction ----------
+
+no_version() { rm -f "${ROOT}${P}/bin/php-config" "${ROOT}${P}/include/php/main/php_version.h"; }
+
+@test "target manifest: valid manifest, known version: EXISTING_MANAGED_BUILD" {
+    managed
+    usable_baseline
+}
+
+@test "target manifest: valid manifest, unknown version: UNKNOWN, required evidence" {
+    managed
+    no_version
+    run_check
+    assert_failure 2
+    [[ "$(finding_line target.state)" == 'UNVERIFIED '*'version is not established passively'*'manifest match'* ]]
+    assert_line 'state target.state=UNKNOWN'
+}
+
+@test "target manifest: malformed manifest, known version: INCONSISTENT" {
+    managed
+    echo 'not a manifest line' >>"${S}/manifests/php-fpm85/live"
+    run_check
+    assert_failure 10
+    [[ "$(finding_line target.state)" == 'MANUAL '*'INCONSISTENT: the builder manifest'*'is malformed (unexpected manifest line)'* ]]
+}
+
+@test "target manifest: malformed manifest, unknown version: INCONSISTENT (re-review)" {
+    managed
+    no_version
+    echo 'not a manifest line' >>"${S}/manifests/php-fpm85/live"
+    run_check
+    assert_failure 10
+    [[ "$(finding_line target.state)" == 'MANUAL '*'INCONSISTENT: the builder manifest'*'is malformed'* ]]
+    # control: the same tree with the manifest line removed is UNKNOWN (2)
+    sed -i '/not a manifest line/d' "${S}/manifests/php-fpm85/live"
+    run_check
+    assert_failure 2
+}
+
+@test "target manifest: digest mismatch, known version: INCONSISTENT" {
+    managed
+    echo '# changed' >>"${ROOT}${P}/bin/php"
+    run_check
+    assert_failure 10
+    [[ "$(finding_line target.state)" == 'MANUAL '*'manifest does not match: 1 of 2 files differ'*"${P}/bin/php"* ]]
+}
+
+@test "target manifest: digest mismatch, unknown version: INCONSISTENT (re-review)" {
+    managed
+    no_version
+    echo '# changed' >>"${ROOT}${P}/bin/php"
+    run_check
+    assert_failure 10
+    [[ "$(finding_line target.state)" == 'MANUAL '*'manifest does not match: 1 of 2 files differ'* ]]
+    assert_line 'state target.state=INCONSISTENT'
+}
+
+@test "target manifest: an unreadable manifest file is unverified, not a mismatch" {
+    ((EUID != 0)) || skip 'root reads any file'
+    managed
+    chmod 000 "${ROOT}${P}/bin/php"
+    run_check
+    assert_failure 2
+    [[ "$(finding_line target.state)" == 'UNVERIFIED '*'the manifest could not be verified (unverified: 1 of 2 files could not be read'* ]]
+    [[ "$(finding_line target.state)" != *'does not match'* ]]
+    chmod 0755 "${ROOT}${P}/bin/php"
+    usable_baseline
+}
+
+@test "target manifest: an unreadable manifest is unverified with an unknown version too" {
+    ((EUID != 0)) || skip 'root reads any file'
+    managed
+    no_version
+    chmod 000 "${S}/manifests/php-fpm85/live"
+    run_check
+    assert_failure 2
+    [[ "$(finding_line target.state)" == 'UNVERIFIED '*'manifest denied'* ]]
 }
