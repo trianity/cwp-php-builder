@@ -27,28 +27,99 @@ declare -gA CPB_REPO_ENABLED=() CPB_PKG_STATE=() CPB_RPMV_OUT=() CPB_RPMV_EV=()
 readonly CPB_RPM_QF='%{NAME}|%{EPOCHNUM}:%{VERSION}-%{RELEASE}|%{ARCH}\n'
 readonly CPB_PKG_LINE_RE="^([${CPB_ALNUM}._+-]+)\|([${CPB_DIGIT}]+:[^|[:space:]]+)\|([${CPB_ALNUM}_]+)\$"
 
-# _cpb_repo_files: set CPB_REPO_ENABLED from /etc/yum.repos.d/*.repo
-# (enabled defaults to 1). Returns 1 when the directory cannot be read.
+# Repository configuration grammar (CR-P04A-004), per /etc/yum.repos.d/*.repo:
+#   blank or comment  [ \t]* ( "#" | ";" ) ...      (full-line comments only)
+#   section           [ \t]* "[" ID "]" [ \t]*      ID = [A-Za-z0-9_.:-]+
+#   option            [ \t]* KEY [ \t]* "=" [ \t]* VALUE
+#   continuation      [ \t]+ text                  (after an option)
+# Whitespace inside the brackets is never removed: "[ep el]" is a
+# malformed ID, not "epel". enabled is 1/true/yes/on or 0/false/no/off
+# (any case); anything else is malformed. A malformed ID, an option
+# before any section, a duplicate ID, contradictory enabled values and an
+# unreadable file never establish a repository. They are recorded, and a
+# required repository that they could concern is unverified, never
+# reported as configured or as absent.
+readonly CPB_REPO_SECTION_RE="^[${CPB_ALNUM}_.:-]{1,100}\$"
+declare -gA CPB_REPO_BAD=()
+CPB_REPO_PROBLEMS=() CPB_REPO_UNREADABLE=0
+
+# _cpb_repo_files: set CPB_REPO_ENABLED (enabled defaults to 1),
+# CPB_REPO_BAD (id: why its declaration cannot be trusted) and
+# CPB_REPO_PROBLEMS (anything else not understood). Returns 1 when the
+# directory cannot be read.
 _cpb_repo_files() {
-    local dir f line section='' value
+    local dir f name line section n key value bool
+    local -A seen_in=() enabled_set=()
+    CPB_REPO_BAD=() CPB_REPO_PROBLEMS=() CPB_REPO_UNREADABLE=0
     dir="$(cpb_host_path /etc/yum.repos.d)"
     [[ -d "${dir}" && -r "${dir}" && -x "${dir}" ]] || return 1
     for f in "${dir}"/*.repo; do
-        [[ -f "${f}" && -r "${f}" ]] || continue
-        section=''
+        [[ -e "${f}" || -L "${f}" ]] || continue
+        name="${f##*/}"
+        if [[ ! -f "${f}" ]]; then
+            CPB_REPO_PROBLEMS+=("${name} is not a regular file")
+            CPB_REPO_UNREADABLE=$((CPB_REPO_UNREADABLE + 1))
+            continue
+        fi
+        if [[ ! -r "${f}" ]]; then
+            CPB_REPO_PROBLEMS+=("${name} cannot be read")
+            CPB_REPO_UNREADABLE=$((CPB_REPO_UNREADABLE + 1))
+            continue
+        fi
+        section='' n=0 key=''
         while IFS= read -r line || [[ -n "${line}" ]]; do
-            line="${line%%#*}"
-            line="${line//[[:space:]]/}"
-            if [[ "${line}" =~ ^\[([^]]+)\]$ ]]; then
-                section="${BASH_REMATCH[1]}"
-                CPB_REPO_ENABLED[${section}]=1
-            elif [[ -n "${section}" && "${line}" == enabled=* ]]; then
-                value="${line#enabled=}"
-                case "${value,,}" in
-                1 | true | yes) CPB_REPO_ENABLED[${section}]=1 ;;
-                *) CPB_REPO_ENABLED[${section}]=0 ;;
-                esac
+            n=$((n + 1))
+            if [[ "${line}" =~ ^[[:blank:]]*$ || "${line}" =~ ^[[:blank:]]*[#\;] ]]; then
+                continue
             fi
+            if [[ "${line}" =~ ^[[:blank:]]*\[(.*)\][[:blank:]]*$ ]]; then
+                section="${BASH_REMATCH[1]}" key=''
+                if [[ ! "${section}" =~ ${CPB_REPO_SECTION_RE} ]]; then
+                    CPB_REPO_PROBLEMS+=("${name}:${n}: malformed repository ID")
+                    section='!'
+                    continue
+                fi
+                if [[ -n "${seen_in[${section}]+set}" ]]; then
+                    CPB_REPO_BAD[${section}]="declared more than once (${seen_in[${section}]}, ${name}:${n})"
+                else
+                    seen_in[${section}]="${name}:${n}"
+                    CPB_REPO_ENABLED[${section}]=1
+                fi
+                continue
+            fi
+            if [[ "${line}" =~ ^[[:blank:]]*\[ ]]; then
+                CPB_REPO_PROBLEMS+=("${name}:${n}: malformed section header")
+                section='!' key=''
+                continue
+            fi
+            if [[ "${line}" =~ ^[[:blank:]]+[^[:blank:]] && -n "${key}" ]]; then
+                continue # continuation of the previous value
+            fi
+            if [[ ! "${line}" =~ ^[[:blank:]]*([${CPB_ALNUM}_.-]+)[[:blank:]]*=[[:blank:]]*(.*)$ ]]; then
+                CPB_REPO_PROBLEMS+=("${name}:${n}: line not understood")
+                key=''
+                continue
+            fi
+            key="${BASH_REMATCH[1],,}" value="${BASH_REMATCH[2]}"
+            if [[ -z "${section}" ]]; then
+                CPB_REPO_PROBLEMS+=("${name}:${n}: option ${key} before any section")
+                continue
+            fi
+            [[ "${section}" != '!' && "${key}" == enabled ]] || continue
+            value="${value%"${value##*[![:blank:]]}"}"
+            case "${value,,}" in
+            1 | true | yes | on) bool=1 ;;
+            0 | false | no | off) bool=0 ;;
+            *)
+                CPB_REPO_BAD[${section}]="enabled value not understood (${name}:${n})"
+                continue
+                ;;
+            esac
+            if [[ -n "${enabled_set[${section}]+set}" && "${enabled_set[${section}]}" != "${bool}" ]]; then
+                CPB_REPO_BAD[${section}]="contradictory enabled values (${name}:${n})"
+            fi
+            enabled_set[${section}]="${bool}"
+            [[ "${seen_in[${section}]}" != "${name}:"* ]] || CPB_REPO_ENABLED[${section}]="${bool}"
         done <"${f}"
     done
 }
@@ -77,16 +148,29 @@ _cpb_repo_reposdir() {
 cpb_packages_repositories() {
     local record id policy source='/etc/yum.repos.d, configuration only' ev=present
     CPB_REPO_ENABLED=()
+    local incomplete=''
     if ! _cpb_repo_files; then
         cpb_find UNVERIFIED repositories.config denied '/etc/yum.repos.d cannot be read'
         ev=insufficient
     elif ! _cpb_repo_reposdir; then
         cpb_find UNVERIFIED repositories.config insufficient "${REPOSDIR_DETAIL}: enabled repositories not established"
         ev=insufficient
+    elif ((${#CPB_REPO_PROBLEMS[@]} > 0)); then
+        # a repository could be declared in what was not understood
+        incomplete="$(printf '%s; ' "${CPB_REPO_PROBLEMS[@]:0:5}")"
+        incomplete="${incomplete%; }"
+        cpb_find UNVERIFIED repositories.config "$( ((CPB_REPO_UNREADABLE > 0)) && echo denied || echo malformed)" \
+            "${#CPB_REPO_PROBLEMS[@]} problems in /etc/yum.repos.d (${incomplete}): the configured repositories are not fully established"
     fi
     for record in "${CPB_REPOSITORIES[@]}"; do
         IFS='|' read -r id policy _ <<<"${record}"
-        if [[ "${CPB_REPO_ENABLED[${id}]:-0}" == 1 ]]; then
+        if [[ -n "${CPB_REPO_BAD[${id}]+set}" ]]; then
+            cpb_find UNVERIFIED "repositories.${id}" malformed "${policy} repository ${id}: ${CPB_REPO_BAD[${id}]}; its state is not established (configuration only; check never runs dnf)"
+            cpb_state "repositories.${id}" unverified
+        elif [[ -n "${incomplete}" && "${CPB_REPO_ENABLED[${id}]:-0}" != 1 ]]; then
+            cpb_find UNVERIFIED "repositories.${id}" insufficient "${policy} repository ${id} is not established: the configuration was not fully understood (${incomplete})"
+            cpb_state "repositories.${id}" unverified
+        elif [[ "${CPB_REPO_ENABLED[${id}]:-0}" == 1 ]]; then
             cpb_find PASS "repositories.${id}" "${ev}" "${policy} repository enabled in /etc/yum.repos.d (configuration only; check never runs dnf, so metadata is not inspected)"
             cpb_state "repositories.${id}" enabled
         else

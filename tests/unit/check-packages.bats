@@ -241,3 +241,109 @@ setup() {
     assert_output --regexp '^FAIL +packages\.uw-imap-devel \[absent\] missing, no approved source: private-decision package'
     assert_output --partial 'repository availability not inspected'
 }
+
+# --- P04-A2 CR-P04A-004: the repository configuration grammar -------------------
+# Each case replaces only the EPEL definition; the control (the fixture's
+# valid file) passes first. dnf is never run (Q-15 stays pending).
+
+epel_repo() { put etc/yum.repos.d/epel.repo "$@"; }
+epel_pass() {
+    run_check
+    assert_success
+    [[ "$(finding_line repositories.epel)" == 'PASS '*'approved repository enabled'* ]]
+    [[ -z "$(finding_line repositories.config)" ]]
+}
+# epel_unverified <evidence> <detail part>: never PASS, never "absent"
+epel_unverified() {
+    run_check
+    assert_failure 2
+    [[ "$(finding_line repositories.epel)" == "UNVERIFIED repositories.epel [$1]"*"$2"* ]] || {
+        printf 'got: %s\n' "$(finding_line repositories.epel)" >&2
+        return 1
+    }
+    assert_line 'state repositories.epel=unverified'
+    [[ ! -e "${ROOT}/var/cache/dnf/metadata_lock.pid" ]]
+}
+
+@test "repo grammar: whitespace inside the brackets is a malformed ID, never epel (re-review)" {
+    epel_pass
+    epel_repo '[ep el]' 'name=EPEL 9' 'enabled=1'
+    epel_unverified insufficient 'not established: the configuration was not fully understood (epel.repo:1: malformed repository ID)'
+    [[ "$(finding_line repositories.config)" == 'UNVERIFIED repositories.config [malformed]'*'epel.repo:1: malformed repository ID'* ]]
+}
+
+@test "repo grammar: blanks around the header, key and value are permitted" {
+    epel_repo '  [epel]  ' '  name = EPEL 9' $'\tenabled\t=\t1  ' '# comment' '; comment'
+    epel_pass
+}
+
+@test "repo grammar: padding inside the brackets is malformed (conservative)" {
+    epel_repo '[ epel ]' 'enabled=1'
+    epel_unverified insufficient 'malformed repository ID'
+}
+
+@test "repo grammar: an unterminated or empty header is malformed" {
+    epel_repo '[epel' 'enabled=1'
+    epel_unverified insufficient 'epel.repo:1: malformed section header'
+    epel_repo '[]' 'enabled=1'
+    epel_unverified insufficient 'epel.repo:1: malformed repository ID'
+}
+
+@test "repo grammar: an option before any section is reported" {
+    epel_repo 'enabled=1' '[epel]' 'enabled=1'
+    run_check
+    [[ "$(finding_line repositories.config)" == 'UNVERIFIED repositories.config [malformed]'*'epel.repo:1: option enabled before any section'* ]]
+    # epel itself is validly declared and enabled
+    [[ "$(finding_line repositories.epel)" == PASS* ]]
+    assert_failure 2
+}
+
+@test "repo grammar: a missing section is not configured, never assumed" {
+    epel_repo '# no repositories here'
+    run_check
+    assert_failure 2
+    [[ "$(finding_line repositories.epel)" == 'FAIL '*'repository epel is not configured'* ]]
+}
+
+@test "repo grammar: a duplicate declaration is unverified" {
+    epel_repo '[epel]' 'enabled=1'
+    put etc/yum.repos.d/epel-copy.repo '[epel]' 'enabled=1'
+    epel_unverified malformed 'declared more than once (epel-copy.repo:1, epel.repo:1)'
+    rm "${ROOT}/etc/yum.repos.d/epel-copy.repo"
+    epel_pass
+}
+
+@test "repo grammar: contradictory enabled values are unverified" {
+    epel_repo '[epel]' 'enabled=1' 'enabled=0'
+    epel_unverified malformed 'contradictory enabled values (epel.repo:3)'
+}
+
+@test "repo grammar: an enabled value that is not understood is unverified" {
+    epel_repo '[epel]' 'enabled=1 # inline'
+    epel_unverified malformed 'enabled value not understood (epel.repo:2)'
+    epel_repo '[epel]' 'enabled=True'
+    epel_pass
+    epel_repo '[epel]' 'enabled=off'
+    run_check
+    [[ "$(finding_line repositories.epel)" == 'FAIL '*'configured but disabled'* ]]
+}
+
+@test "repo grammar: an unreadable repository file is unverified, never skipped" {
+    ((EUID != 0)) || skip 'root reads any file'
+    chmod 000 "${ROOT}/etc/yum.repos.d/epel.repo"
+    epel_unverified insufficient 'epel.repo cannot be read'
+    [[ "$(finding_line repositories.config)" == 'UNVERIFIED repositories.config [denied]'*'epel.repo cannot be read'* ]]
+    chmod 0644 "${ROOT}/etc/yum.repos.d/epel.repo"
+    epel_pass
+}
+
+@test "repo grammar: a repository file that is not a regular file is unverified" {
+    rm "${ROOT}/etc/yum.repos.d/epel.repo"
+    mkdir "${ROOT}/etc/yum.repos.d/epel.repo"
+    epel_unverified insufficient 'epel.repo is not a regular file'
+}
+
+@test "repo grammar: a continuation line belongs to its option" {
+    epel_repo '[epel]' 'baseurl=https://mirror.example.invalid/a' '  https://mirror.example.invalid/b' 'enabled=1'
+    epel_pass
+}
