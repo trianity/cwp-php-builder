@@ -108,14 +108,23 @@ _cpb_evr_bare() {
 }
 
 # _cpb_pkg_report_missing <name> <class> <repo>: one missing package.
-# Availability needs repository metadata, which check does not read.
+# Missing packages have three availability states, kept apart (operator
+# decision, P04-A): confirmed available, confirmed unavailable, and
+# unverified. Both confirmed states need repository metadata, which check
+# does not read (P04-D5, decision Q-15 pending), so check reports
+# "unverified" (required evidence, exit 2) and never presents unknown
+# availability as unavailability. A private-decision package without an
+# approved source is a plan blocker by policy; its message names that
+# basis, not repository metadata.
 _cpb_pkg_report_missing() {
     local name="$1" class="$2" repo="$3"
     if [[ "${class}" == private-decision ]]; then
-        cpb_find FAIL "packages.${name}" absent 'missing and unavailable: private-decision package without an approved source (plan blocker)'
+        cpb_state "packages.${name}.availability" no-approved-source
+        cpb_find FAIL "packages.${name}" absent 'missing, no approved source: private-decision package (plan blocker); repository availability not inspected'
         return 0
     fi
-    cpb_find UNVERIFIED "packages.${name}" insufficient "missing; availability from ${repo} not established: check never runs dnf (it writes logs and takes locks even cache-only); the build phase resolves it under the lock"
+    cpb_state "packages.${name}.availability" unverified
+    cpb_find UNVERIFIED "packages.${name}" insufficient "missing, availability unverified: not established from ${repo}, so neither confirmed available nor confirmed unavailable; check never runs dnf (it writes logs and takes locks even cache-only); the build phase resolves it under the lock"
 }
 
 cpb_packages_state() {

@@ -318,7 +318,7 @@ Findings of the first command, as expected for this host:
 - filesystems: one XFS root filesystem for every location, capacity `PASS`, write and execute `UNVERIFIED (unprivileged)`;
 - CWP: no panel FPM service (`WARN`), `cwpsvc` unknown to NSS (`FAIL`), Monit, CSF and a global PHP absent (`INFO`); target `FRESH_INSTALL`.
 
-Changes after the P04-A corrections (same VM, unprivileged, exit 2): the absent lock is `FAIL lock.operation [absent]` (a successful preflight needs the held lock); every missing package is `UNVERIFIED [insufficient]` as required evidence because `check` never runs dnf; the summary counts `34 unverified (29 required)`.
+Changes after the P04-A corrections (same VM, unprivileged, exit 2): the absent lock is `FAIL lock.operation [absent]` (a successful preflight needs the held lock); every missing package is `UNVERIFIED [insufficient]`, "availability unverified" (never confirmed unavailable), as required evidence because `check` never runs dnf (operator decision P04-A; on a clean installation `check` cannot pass until Q-15 is decided or the packages are installed); the summary counts `34 unverified (29 required)`.
 
 Still to be observed by the operator (read-only, as root): `./build.sh check 8.5.14` on this VM and in session V2 on a restore of snapshot 03, where the CWP panel services, `cwpsvc`, CSF and the vendor packages exist. `check` runs no dnf, no PHP and no other discovered program, and `rpm -V` only with `--noscript` (architecture §2.1, P04-D5). Whether reading the RPM database as root leaves every database file untouched is still to be confirmed natively.
 

@@ -51,7 +51,7 @@ setup() {
     set_available openssl-devel 1:3.5.1-1.el9 x86_64 appstream
     run_check
     assert_failure 2
-    [[ "$(finding_line packages.openssl-devel)" == 'UNVERIFIED '*'[insufficient] missing; availability from appstream not established'*'never runs dnf'* ]]
+    [[ "$(finding_line packages.openssl-devel)" == 'UNVERIFIED '*'[insufficient] missing, availability unverified: not established from appstream'*'never runs dnf'* ]]
     [[ "$(finding_line packages.install)" == *openssl-devel* ]]
 }
 
@@ -61,7 +61,7 @@ setup() {
     set_missing libsodium-devel
     run_check
     assert_failure 2
-    [[ "$(finding_line packages.libsodium-devel)" == 'UNVERIFIED '*'[insufficient] missing; availability from epel not established'* ]]
+    [[ "$(finding_line packages.libsodium-devel)" == 'UNVERIFIED '*'[insufficient] missing, availability unverified: not established from epel'* ]]
 }
 
 # Contract migration (CR-P04-001): where a package is available is
@@ -214,4 +214,30 @@ setup() {
     run_check
     # contract migration (CR-P04-001): the same list as root, never "none"
     [[ "$(finding_line packages.install)" == *'once their availability is established): openssl-devel'* ]]
+}
+
+# Operator decision (P04-A): three missing-package states are kept apart;
+# check can currently establish only "availability unverified", and
+# unknown availability is never reported as confirmed unavailability.
+@test "packages: a missing package is availability unverified, never confirmed unavailable" {
+    set_missing libsodium-devel
+    run_check
+    assert_failure 2
+    local line
+    line="$(finding_line packages.libsodium-devel)"
+    [[ "${line}" == *'availability unverified'*'neither confirmed available nor confirmed unavailable'* ]]
+    [[ "${line}" != *'missing and unavailable'* && "${line}" != *'missing but available'* ]]
+    assert_line 'state packages.libsodium-devel.availability=unverified'
+}
+
+@test "packages: a private-decision package names its basis, not repository metadata" {
+    # shellcheck source=lib/report.sh
+    source "${CPB_REPO_ROOT}/lib/util.sh"
+    source "${CPB_REPO_ROOT}/lib/log.sh"
+    source "${CPB_REPO_ROOT}/lib/report.sh"
+    source "${CPB_REPO_ROOT}/lib/packages.sh"
+    cpb_report_begin
+    run _cpb_pkg_report_missing uw-imap-devel private-decision none
+    assert_output --regexp '^FAIL +packages\.uw-imap-devel \[absent\] missing, no approved source: private-decision package'
+    assert_output --partial 'repository availability not inspected'
 }
