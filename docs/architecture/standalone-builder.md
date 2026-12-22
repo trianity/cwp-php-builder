@@ -22,7 +22,7 @@ Non-goals: installing, configuring or managing Redis, Valkey or Memcached server
 
 Commands
   plan      <8.5.14>     Resolve profiles, print every action, change nothing      (P03, implemented)
-  check     <8.5.14>     Read-only preflight: OS, arch, root, lock, repos, packages, disk, RAM, CWP contracts
+  check     <8.5.14>     Read-only preflight and environment discovery; creates nothing     (P04, implemented)
   fetch     <8.5.14>     Download and verify sources into the cache
   build     <8.5.14>     check + fetch + compile + stage + extensions + stage tests + candidate preparation
                          and candidate tests; records a build artifact and prints its build id.
@@ -37,6 +37,9 @@ Commands
 Options
   --os ID            Target OS profile (default: the only one the support matrix lists)   (P03)
   --profile-dir DIR  Use another profile tree; tests only, needs CPB_TEST_ALLOW_PROFILE_DIR=1, refused for root (P03)
+  --workspace DIR    check: an alternative absolute workspace to validate; moves nothing else (P04)
+  --test-root DIR    check: read a fixture host tree and its fake tools; tests only, needs
+                     CPB_TEST_ALLOW_TEST_ROOT=1, refused for root (P04)
   --jobs N           Override parallel compile jobs
   --force            Rebuild even if the live manifest matches
   --keep-work        Keep the workspace after success
@@ -56,17 +59,30 @@ Exit codes:
 | --- | --- | --- |
 | `0` | success, or verified no-op | P01 design |
 | `1` | usage error, or a command that is not available yet | P01 design, P03 |
-| `2` | preflight failed; nothing changed | P01 design |
+| `2` | preflight failed; nothing changed (`check`: a blocking finding, or required evidence missing) | P01 design, P04 |
 | `3` | build failed; nothing live changed | P01 design |
 | `4` | activation did not complete; the previous installation is active and verified, applications restored (rolled back, or aborted before the service stop) | P01 design, refined by P03A |
 | `5` | rollback failed; operator action needed | P01 design |
-| `6` | lock busy | P01 design |
+| `6` | lock busy; nothing inspected or changed | P01 design |
 | `7` | version or target not resolvable | P03 |
 | `8` | invalid profile data | P03 |
 | `9` | application recovery failed: PHP is in a verified state, but a suspended worker, timer, scheduled job or monitor could not be restored | proposed, P03A |
-| `10` | manual intervention required: an unfinished journal or an unknown state was found; nothing was changed by this run | proposed, P03A |
+| `10` | manual intervention required: an unfinished journal or an unknown state was found; nothing was changed by this run | proposed, P03A; used by `check` since P04 |
 
-Departures from the first proposal, made in P03: profiles are parsed, never sourced ([profiles.md §2](profiles.md#2-trust-boundary)); `--os` added; exit codes 7 and 8 added. Made in P03A: `activate`, `recover` and build ids added; exit codes 9 and 10 proposed.
+Departures from the first proposal, made in P03: profiles are parsed, never sourced ([profiles.md §2](profiles.md#2-trust-boundary)); `--os` added; exit codes 7 and 8 added. Made in P03A: `activate`, `recover` and build ids added; exit codes 9 and 10 proposed. Made in P04: `--workspace` and `--test-root` added for `check`.
+
+### 2.1 `check` (P04)
+
+`check` resolves the plan exactly like `plan`, then discovers the host and prints a report to stdout; diagnostics go to stderr. Each finding is one line: status (`PASS`, `FAIL`, `WARN`, `INFO`, `UNVERIFIED`, `PENDING`, `MANUAL`), an identifier, the evidence class in brackets and a message. Evidence classes keep apart what was observed (`ok`, `present`, `absent`), what could not be observed (`denied`, `tool-missing`, `unprivileged`, `untrusted`), what was observed but not understood (`malformed`, `insufficient`), what contradicts the plan (`incompatible`) and what only a later phase can establish (`pending`). A `[state]` section lists the discovered state records, then `fingerprint sha256:` over the sorted stable records (volatile records such as PIDs and free space are marked and excluded). The summary counts the statuses; the last line is the result.
+
+Decisions approved by the operator for P04 (stable identifiers):
+
+- **P04-D1 Read-only check, lock and log.** `check` creates nothing: no state directory, lock file, persistent log, probe file or installation directory (AC-57 takes precedence). Every operation uses the same lock identity, the dedicated file `/var/lib/cwp-php-builder/lock`; the nearest existing parent is never used as a fallback lock. `check` opens an existing lock read-only and takes it non-blocking for the duration of the run. A busy lock ends the run with exit 6 before any discovery. An unprovisioned lock allows read-only discovery, but the result says `PASS WITHOUT LOCK (read-only discovery; exclusive execution not established)`, never a locked pass. The lock is provisioned (directory `0700`, file `0600`, owned by root, no symbolic link, no parent created) by the first authorized mutating operation (`install` or `build`), which never proceeds without holding it. Persistent logs (`logs/<run-id>.log`, section 6) belong to authorized mutating operations; `check` keeps its report on stdout. Read-only package discovery never refreshes repository metadata or changes the package cache: as root it uses `dnf --cacheonly --noplugins` (dnf may still update its own log and lock files, a recorded limitation), unprivileged it reads the repository files; unavailable or insufficient metadata is reported as such, with the operator command to refresh it.
+- **P04-D2 No probe files.** Write and execute capability per location is `VERIFIED`, `DENIED` or `UNVERIFIED`, derived from mount options, the effective identity, file attributes (`lsattr`), SELinux mode, `fapolicyd` and quotas; never from mode bits alone (root bypasses them and ACLs). `DENIED`: read-only or `noexec` mount, immutable attribute. `VERIFIED`: root, every inspected restriction absent, SELinux not Enforcing and, for execution, `fapolicyd` not active. Everything else is `UNVERIFIED`, including every unprivileged run. The build phase performs the active write and execution probes in the workspace and on the candidate filesystem before compiling (section 11, boundary).
+- **P04-D3 Unprivileged discovery.** An unprivileged `check` collects all safely accessible evidence and then fails with exit 2; it never stops at the first finding, never uses `sudo` and never escalates. Root inside a user namespace is reported as such and is never evidence of host root (`/proc/self/uid_map`). Exit codes follow a fixed precedence: usage (1), profile (8) and resolution (7) errors stop before discovery; a busy lock (6) stops before discovery; otherwise manual intervention (10) wins over a preflight failure (2), which wins over success (0). An unexpected internal error is reported as such on stderr with exit 1 and never as a preflight result.
+- **P04-D4 Workspace.** `--workspace DIR` takes an absolute path without `.`, `..`, `//` or `/` alone. The path is validated at its nearest existing parent (ownership and modes of every component, symbolic links a non-root user can change, a missing path below a world-writable directory, package ownership, overlap with the target, candidates, state, journal, logs or lock), then its filesystem identity, mount options, capacity, inodes and quota. It is never created by `check`. Changing it never moves the installation target, candidates, journal, lock or protected vendor paths, and `plan` refuses it, so the plan stays host-independent and deterministic.
+
+**Test mode.** `--test-root DIR` maps every host path into `DIR` and runs discovery tools only from `DIR/bin`. It is honoured only with `CPB_TEST_ALLOW_TEST_ROOT=1` and a real effective UID other than 0, and only for `check`; an inherited variable alone changes nothing. A simulated identity (`DIR/identity`) is printed as simulated. In production, discovery tools come only from `/usr/sbin:/usr/bin:/sbin:/bin`, run with a clean environment, a timeout and no standard input, and as root only if they are root-owned and not writable by group or others. A discovered program (for example a PHP binary for `-v`) is executed only when its canonical path and every directory above it are root-owned and not writable by group or others; otherwise it is reported as `untrusted` and not executed.
 
 ## 3. Repository layout
 
@@ -75,7 +91,16 @@ build.sh                         entry point: argument parsing and phase dispatc
 lib/
   log.sh                         run id, log file, levels, phase banners
   util.sh                        die, run (command wrapper used for mocking), require_root
-  lock.sh                        flock on the state directory
+  lock.sh                        flock on the dedicated lock file; provisioning by mutating operations (P04)
+  host.sh                        host paths, trusted discovery tools, trusted execution; test root (P04)
+  report.sh                      check findings, state records, fingerprint, exit-code precedence (P04)
+  check.sh                       the check command: sections in a fixed order (P04)
+  storage.sh                     filesystems and storage per write location (P04)
+  integrity.sh                   rpm -V of build inputs, protected vendor state (P04)
+  deps.sh                        four-phase dependency discovery and evidence classifier (P04)
+  cwp.sh                         panel FPM services, cwpsvc, Monit, CSF, inherited PHP inventory (P04)
+  target.sh                      target installation state, journals, candidates, last known good (P04)
+  fingerprint.sh                 environment fingerprint elements (P04)
   platform.sh                    /etc/os-release, arch, resources, job calculation
   profile.sh                     load and validate OS, PHP and extension profiles; support matrix
   packages.sh                    repo checks, rpm -q, dnf install of the exact list
@@ -154,7 +179,7 @@ These are the phases of `build`. Since P03A the build ends with a validated, ide
 | Phase | Inputs | Preconditions | Outputs / postconditions | Fails when | Side effects | Recovery |
 | --- | --- | --- | --- | --- | --- | --- |
 | resolve | version argument, profiles | support matrix lists `(os, minor)` | Resolved plan: tarball url+sha256, options, extensions, packages | unknown version, unsupported pair, invalid profile | none | fix input |
-| preflight | plan | root; EL9 x86_64; lock acquired; repos enabled; package state per selected package (installed and compatible, installed but incompatible, missing but available, missing and unavailable, conflicting) without assuming a prior CWP selector run; per-filesystem storage, inodes, `noexec`, read-only, quotas and SELinux for every write location; `cwpsvc` exists; no unfinished journal or `usr.new-*` leftovers | report | any check fails, with an actionable diagnostic | lock file | none needed |
+| preflight | plan | root; EL9 x86_64; lock acquired; repos enabled; package state per selected package (installed and compatible, installed but incompatible, missing but available, missing and unavailable, conflicting) without assuming a prior CWP selector run; per-filesystem storage, inodes, `noexec`, read-only, quotas and SELinux for every write location; `cwpsvc` exists; no unfinished journal or `usr.new-*` leftovers | report | any check fails, with an actionable diagnostic | lock file, provisioned by the first authorized mutating operation (`check` alone creates nothing, §2.1) | none needed |
 | packages | package list | preflight passed | every missing listed RPM installed with signature checks; compatible installed RPMs left alone (idempotent) | dnf error, missing repo | RPMs installed (additive, recorded in manifest) | rerun; never removes RPMs |
 | fetch | urls, sha256 | network | `cache/<sha256>` present and verified | HTTP error, hash mismatch | cache files | rerun; corrupt cache entry deleted |
 | configure | source, options, clean env | packages present | `Makefile`; options logged | configure error | workspace only | rerun |
@@ -263,14 +288,14 @@ The same assurance applies to every native dependency, each with rules that fit 
 
 | Concern | Design |
 | --- | --- |
-| Locking | `flock -n` on `/var/lib/cwp-php-builder/lock`, one run per host (CPU and RAM are shared). Busy lock → exit 6 without side effects |
+| Locking | `flock -n` on `/var/lib/cwp-php-builder/lock`, one run per host (CPU and RAM are shared). Busy lock → exit 6 without side effects. One lock identity for every operation; never a parent directory as fallback; provisioned by the first authorized mutating operation; `check` takes it only if it exists (P04-D1, §2.1) |
 | Parallel compilation | `jobs = max(1, min(nproc, floor(MemAvailable_MiB / 1200)))`, overridable. For the 4 vCPU / 8 GB VPS this gives 4 unless services consume memory. An OOM kill (F-17) is detected in the log and reported with the suggested `--jobs` |
-| Logging | Every line `ISO-time level phase message` to stdout and `logs/<run-id>.log`; external command output goes to the log only, with the last 40 lines echoed on failure |
+| Logging | Mutating operations: every line `ISO-time level phase message` (UTC, control characters escaped, secrets redacted) to stdout and `logs/<run-id>.log`; external command output goes to the log only, with the last 40 lines echoed on failure. `check` writes no persistent log: its report goes to stdout and diagnostics to stderr (P04-D1) |
 | Idempotency | The manifest stores: PHP version, tarball sha256, profile file hashes, extension pins, OS release, configure line hash, builder git commit. Same manifest + passing `verify` → no-op, exit 0 |
 | Upgrade | Same path as install. Patch upgrades keep the extension API directory; the candidate is complete, so no stale `.so` files remain |
 | Rollback | Previous tree kept as `usr.prev-<id>`; `rollback` swaps it back and runs `verify`. Shared config files restored from `backups/` |
 | Security | HTTPS only, sha256 for every artefact, no `curl -k`, safe extraction (`tar --no-same-owner`, reject absolute paths and `..`), no `eval`, no sourcing of downloaded content |
-| Privileges | Root is required for packages and activation. `plan` and unit tests run unprivileged |
+| Privileges | Root is required for packages and activation. `plan` and unit tests run unprivileged. `check` runs unprivileged as discovery, reports what it could not verify and exits 2 (P04-D3) |
 | Linker | The global linker configuration is preserved: CWP's `/usr/local` library path (O-03) and CWP-provided libraries are never changed or removed; the builder adds no linker path and runs no `ldconfig`. Actual resolution is verified per binary (AC-14) |
 | Global state | Writes limited to: RPM installs, `/var/lib/cwp-php-builder`, `/opt/alt/php-fpm85/*`, the unit file and drop-in, `/etc/csf/csf.pignore`, `/etc/monit.d/php-fpm85`, `/usr/local/apache/conf.d/php-fpm.conf` (only if absent). Everything else is a test failure |
 
@@ -350,6 +375,8 @@ Approved by the operator in Prompt 03A. Design only; implemented in P10 (build s
 | 23 | Perform final health checks | activate | failure | roll back if PHP-related, otherwise exit 9 |
 | 24 | Retain the previous installation for rollback | activate | — | never deleted automatically |
 | 25 | Produce a complete operation report | build, activate | write error | report printed to the log and stdout |
+
+**Boundary of active probes (P04-D2).** `check` and step 2 inspect without writing. The first step that may write is step 4: the build creates its workspace under the provisioned state directory (or the validated `--workspace`) and performs active write and execution probes there and in the candidate's parent directory before any compiler runs; a failed probe ends the build with exit 2 before compilation, with the location and the evidence `check` had reported.
 
 Rollback after step 15 (R1–R5): stop the new service if running; rename `usr` to `usr.failed-<operation-id>` and `usr.prev-<operation-id>` back to `usr`; restore backed-up shared files and permissions; start the service and verify pools, sockets, FastCGI and CLI; restore the applications and monitoring that were active before. Success gives exit 4; a failure in R1–R4 gives exit 5; a failure in R5 alone gives exit 9.
 
@@ -561,6 +588,8 @@ Evidence (V1, confirmed, O-22, corrected): on a fresh CWP installation before an
 - Plan generation and `check` create nothing. Directories are created only by an authorized installation phase, recorded in the journal.
 - A first installation needs no previous runtime, service, socket or rollback directory; its rollback is described in section 11.
 - Unrelated configuration and the panel installation are preserved in every state.
+
+P04 implementation notes. The builder manifest of the live installation is read from `manifests/<service>/live` (one `sha256  path` line per file, the format of `sha256sum`), and the last known good from `manifests/<service>/last-known-good` (one build id, whose evidence is `builds/<build-id>/manifest`). A journal is `journal/<operation-id>`: append-only `key=value` records whose last `state=` line is the last confirmed state of section 13.1; `completed`, `rolled_back` and `aborted` are finished, any other state, or a journal without a state, makes `check` report `MANUAL` (exit 10). P05, P06 and P11A write these files and may extend the formats. CWP selector traces are `users.conf` or `cwpsvc.conf` in the pool directory. A binary owned by an RPM package, a binary that does not run or reports another minor version, a unit without binaries and a manifest without a tree are `INCONSISTENT`. The target binary is executed only if trusted (§2.1); otherwise the state is not classified and `check` fails.
 
 ## 22. Inherited configuration and vendor builds
 

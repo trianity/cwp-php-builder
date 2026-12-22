@@ -47,7 +47,8 @@ flowchart LR
 | --- | --- |
 | P01 | Merged (PR #1) |
 | P02 | Merged (PR #2) |
-| P03 | Draft PR #3: profile contract and strict parser, support matrix, 8.5.14 manifest with provenance, operator requirements contract, EL9 and PHP 8.5 profiles with V1 evidence (O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21, O-22, O-23, O-24, O-25, O-26, O-10, O-05, O-15, F-20 consolidated, F-21, D-1 provenance), PostgreSQL required and Redis/Valkey separation (Prompt 03A and operator decisions), `build.sh plan` with a reviewed golden file. Lifecycle, coordination, recovery, package-state and filesystem preflight documented only |
+| P03 | Merged (PR #3): profile contract and strict parser, support matrix, 8.5.14 manifest with provenance, operator requirements contract, EL9 and PHP 8.5 profiles with V1 evidence (O-01, O-03, O-04, O-06, O-07, O-12, O-18, O-19, O-20, O-21, O-22, O-23, O-24, O-25, O-26, O-10, O-05, O-15, F-20 consolidated, F-21, D-1 provenance), PostgreSQL required and Redis/Valkey separation (Prompt 03A and operator decisions), `build.sh plan` with a reviewed golden file. Lifecycle, coordination, recovery, package-state and filesystem preflight documented only |. Native validation evidence: [el9-integration.md §8.1](testing/el9-integration.md#81-p03-profiles-and-plan) |
+| P04 | Draft PR: read-only `check` with lock, log and exit-code precedence (P04-D1 to P04-D4, [standalone-builder.md §2.1](architecture/standalone-builder.md#21-check-p04)); platform, privileges, repositories, package states, build input integrity and protected vendor state, four-phase dependency discovery, filesystems and storage per write location, CWP panel services, `cwpsvc`, Monit, CSF and inherited PHP inventory, target installation state and recovery evidence, environment fingerprint elements; L3 fixtures only. Compilation, linkage and activation remain P05 onwards |
 
 ## Review of P11 (Prompt 03A)
 

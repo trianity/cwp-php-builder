@@ -97,6 +97,16 @@ git diff tests/fixtures/plan/el9-8.5.14.txt
 
 Never regenerate it to make a failing test pass without understanding the difference. The golden test is backed by targeted assertions, so a regenerated file alone does not hide a regression.
 
+## The check command and its fixtures
+
+`./build.sh check 8.5.14` is a read-only preflight (architecture [§2.1](docs/architecture/standalone-builder.md#21-check-p04)). It creates nothing, writes its report to stdout and diagnostics to stderr, and exits `0` (passed), `2` (preflight failed), `6` (lock busy, nothing inspected) or `10` (manual intervention required), besides the plan's `1`, `7` and `8`. Run unprivileged, it collects what it can and exits `2`.
+
+- Discovery reads host files only through `cpb_host_path` and `cpb_read_file`, and runs host tools only through `cpb_capture` (trusted directories, clean environment, timeout) or, for a discovered program such as a PHP binary, `cpb_trusted_exec`. Never call a host tool directly from discovery code.
+- Report every finding with `cpb_find STATUS id evidence message` and every state with `cpb_state key value [volatile]`. Keep absence, denial, a missing tool and malformed output apart; never report missing evidence as absence or success.
+- L3 tests use `tests/unit/check_helper.bash`: `check_host` builds a healthy fixture host in `$ROOT` (simulated root, AlmaLinux 9, one XFS root, provisioned lock, installed packages, CWP panel services), then a test changes one aspect and calls `run_check`. The fake tools in `tests/fixtures/check/bin` read their answers from `$ROOT/data`; `data/fail/<tool>` makes a tool fail with the given message, `remove_tool` simulates a missing tool, `set_identity` simulates the effective UID.
+- `--test-root` is for tests only: it needs `CPB_TEST_ALLOW_TEST_ROOT=1` and a real non-root user. Tests that need root are skipped in the normal run; see [el9-integration.md §8.2](docs/testing/el9-integration.md#82-supplementary-user-namespace-stage-proposed).
+- Fixture data uses `example.org`, generic device names and made-up identities; never copy real host details into fixtures.
+
 ## Updating a pinned tool
 
 1. Edit the line in `tests/tools/tools.lock`: version, URL and pin. For release assets use the sha256 digest published on the GitHub release; for Git tools use the commit the tag resolves to.

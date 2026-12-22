@@ -85,7 +85,7 @@ Injection uses switches that exist only for tests (`CPB_TEST_FAIL_AT=<phase>`) p
 | Extension load failure | Test profile with a bad `extension` ini line | 3 | Stage verify fails; live untouched |
 | Candidate config error | Template with invalid directive | 3 | Candidate deleted; live untouched |
 | Post-restart failure | `CPB_TEST_FAIL_AT=live_verify` | 4 | Previous tree restored, service active, version unchanged |
-| Kill during activation | `kill -9` between the two renames (test hook pauses there) | n/a | Next run refuses with recovery instructions (exit 2); documented manual recovery works |
+| Kill during activation | `kill -9` between the two renames (test hook pauses there) | n/a | Next run refuses with recovery instructions (exit 10, as in architecture §9 and §13; corrected in P04 from exit 2); documented manual recovery works |
 | Concurrent run | Start a second run while the first holds the lock | 6 | No side effects |
 | Drain timeout | Disposable worker that ignores its stop signal, short timeout | 4 | Aborted before the service stop; every suspended integration restored |
 | Worker restart failure | Break the disposable supervisor program after the swap | 9 | New PHP verified and active; report lists the program and the command to restart it |
@@ -112,7 +112,7 @@ Layouts differ between providers; O-18 describes the test server only. Each scen
 | Separate activation mount | `/opt/alt/php-fpm85` on its own filesystem | candidate and previous trees created on that filesystem; activation by rename only |
 | Configured alternative workspace | workspace on another filesystem | accepted after the same checks |
 
-None of the scenarios remounts filesystems, changes quotas or SELinux.
+None of the scenarios remounts filesystems, changes quotas or SELinux, and none writes a probe file: write and execute capability is reported as `VERIFIED`, `DENIED` or `UNVERIFIED` from evidence (P04-D2). P04 covers every row in L3 (`tests/unit/check-fs.bats`), plus workspace path safety (group-writable or foreign-owned components, symbolic links a non-root user controls, a missing workspace below a world-writable directory, package-owned paths, overlap with the target or the state directory), immutable attributes, `fapolicyd`, SELinux Enforcing, unprivileged runs, a missing `findmnt` and malformed `df` output.
 
 ### 5.2 Panel discovery and environment drift (AC-53, AC-54)
 
@@ -129,6 +129,8 @@ L3 fixtures first; the VPS variants run on disposable restores only.
 | CWP update during the build | disposable VPS: run the CWP updater while `build` runs | the build completes or fails cleanly; activation sees the drift |
 | CWP update during activation | disposable VPS: start the CWP updater at a test pause point | activation stops before the swap with exit 10, or completes with the panel untouched; never restores stale panel files |
 | PID change only | fixture: panel restarted, nothing else changed | harmless |
+
+P04 implements the discovery part in L3 (`tests/unit/check-cwp.bats`, `tests/unit/check-fingerprint.bats`): panel services through systemd and `/proc` with renamed and arbitrary prefixes, two services sharing one executable, hidden `/proc` entries, unreadable links and untrusted binaries, deleted mappings, and the fingerprint elements of architecture §17 (PID changes are volatile and leave the fingerprint unchanged). The comparison and classification between build and activation are P11A.
 
 ### 5.3 Monit (AC-36, P11B and P11C)
 
@@ -262,3 +264,59 @@ The test server runs with SELinux disabled (O-15). Before Enforcing compatibilit
 ## 7. Exit criteria for milestone 1
 
 All required criteria in [acceptance-criteria.md](acceptance-criteria.md) pass in sessions V4–V8, V6a and V6b with stored evidence, every `diff-state.sh` run reports zero violations, and Q-01 (memcache) has a recorded outcome. This does not by itself establish production readiness; the production rollout plan is a later milestone.
+
+## 8. Local native validation evidence
+
+Native validation runs on a clean AlmaLinux 9.9 VM under unprivileged accounts. It validates the local gates and read-only commands; it is not a VPS session, does not replace V2 and proves nothing about compilation, runtime linkage or production activation.
+
+### 8.1 P03 (profiles and plan)
+
+Run by the operator in two separate accounts, each from its own clean clone with the pinned tools:
+
+| Account | Gates | Tests | Skipped | Time |
+| --- | --- | --- | --- | --- |
+| Claude builder account | 5 of 5 passed | 363 passed | 1 (root-only) | 56.610 s |
+| Codex account | 5 of 5 passed | 363 passed | 1 (root-only) | 53.599 s |
+
+- Test 338 needed the `hu_HU.utf8` locale; it passed in both environments after the operator installed `glibc-langpack-hu`.
+- The root-only test 21 (`--profile-dir` is refused at effective UID 0 even with `CPB_TEST_ALLOW_PROFILE_DIR=1`) passed separately under `unshare --user --map-root-user`. Together, the normal runs and the namespace run cover all 364 distinct cases; this was not a single run of 364 tests, and the namespace run does not prove anything about privileged operations.
+- `./build.sh plan 8.5.14` was byte-identical under `LC_ALL=C` and `hu_HU.utf8` in both accounts: SHA-256 `1941d93036b042fffb5d3940fb68ea63c3970cb9ed22263afe7c6ed953a8f225`. Neither working tree was modified.
+- The concern about Bash 5.1 is closed for the P03 scope. PHP compilation, runtime linkage and production activation remain unverified.
+- Tooling observations: one transient DNS failure for github.com during `fetch-tools.sh`, then success; Git printed `warning: refs/tags/<tag> <object> is not a commit!` for the three Bats repositories. The warning is cosmetic: the three tags are annotated, `git clone --branch <tag>` names the tag object, and the checked-out `HEAD` is the peeled commit that `tools.lock` pins and `fetch-tools.sh` verifies. A later change may fetch by commit to silence it.
+
+### 8.2 Supplementary user-namespace stage (proposed)
+
+Tests that need an effective UID of 0 (refusal of `--profile-dir` and `--test-root` for root) are skipped in the normal unprivileged run. They can be run unprivileged in a user namespace, where they assert refusals only:
+
+```bash
+unshare --user --map-root-user .tools/bin/bats -f 'refused for root' \
+    tests/unit/cli.bats tests/unit/check-cli.bats tests/unit/host.bats
+```
+
+The rest of the suite must not run there: fixture tests need a real non-root user, because `--test-root` and `--profile-dir` are refused for UID 0, also inside a namespace. A user namespace is never evidence of host root: `check` reports root inside a user namespace as such, and no production operation accepts it. A future optional stage of `tests/run.sh` may run these cases automatically when user namespaces are available.
+
+### 8.3 P04 (`check`), unprivileged, on the clean VM
+
+AlmaLinux 9.9 x86_64 without CWP, SELinux Enforcing, run as an unprivileged user (no `sudo`). Host-specific identifiers are left out.
+
+| Command | Expected | Observed |
+| --- | --- | --- |
+| `./build.sh check 8.5.14` | exit 2 after full discovery; nothing created | exit 2 in about 1 s; stderr empty; `/var/lib/cwp-php-builder`, `/opt/alt` and any workspace still absent |
+| `./build.sh --workspace /srv/cpb-work check 8.5.14` | exit 2; workspace inspected at its nearest existing parent, not created | exit 2; `/srv` inspected (XFS, SELinux type `var_t` expected and present); `/srv/cpb-work` not created |
+| `./build.sh --workspace relative check 8.5.14` | usage error | exit 1 |
+| `./build.sh check 8.5.99` | not resolvable | exit 7 |
+| `./build.sh check 8.5` | malformed version | exit 1 |
+
+Findings of the first command, as expected for this host:
+
+- lock `UNVERIFIED` (state directory absent; exclusive execution not established); privileges `FAIL [unprivileged]`;
+- OS, architecture and memory `PASS`; SELinux mode read from the host (Enforcing, no compatibility claimed);
+- the seven plan blockers of the real profiles (`package:uw-imap-devel`, D-1, and six missing extension source pins) `FAIL`;
+- repositories: BaseOS and AppStream enabled; CRB configured but disabled and EPEL not configured, `FAIL` with the operator command (the builder never enables repositories);
+- packages: only `pkgconf-pkg-config`, `tar` and `xz` installed and verified clean; the other selected packages `UNVERIFIED` because availability needs root and the dnf cache; `uw-imap-devel` `FAIL` (no approved source);
+- integrity `PENDING` for packages not yet installed; dependency discovery: no C compiler installed (compiler phase `UNVERIFIED`), linker search order read from binutils `ld`, no directory added by the global linker configuration;
+- filesystems: one XFS root filesystem for every location, capacity `PASS`, write and execute `UNVERIFIED (unprivileged)`;
+- CWP: no panel FPM service (`WARN`), `cwpsvc` unknown to NSS (`FAIL`), Monit, CSF and a global PHP absent (`INFO`); target `FRESH_INSTALL`.
+
+Still to be observed by the operator (read-only, as root): `./build.sh check 8.5.14` on this VM and in session V2 on a restore of snapshot 03, where the CWP panel services, `cwpsvc`, CSF and the vendor packages exist. As root, `dnf --cacheonly` may update dnf's own log and lock files; nothing else is written.
+
