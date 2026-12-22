@@ -149,16 +149,12 @@ _cpb_tool_timeout() {
     printf '%s\n' "${CPB_TOOL_TIMEOUT_EFFECTIVE}"
 }
 
-# _cpb_run_clean <program> <args...>: clean environment, no stdin, timeout,
-# lock descriptor closed.
+# _cpb_run_clean <program> <args...>: clean environment, no stdin, timeout;
+# called only from _cpb_capture_program, whose subshell has already closed
+# the lock descriptor.
 _cpb_run_clean() {
-    local -a cmd=(timeout --kill-after=2 "${CPB_TOOL_TIMEOUT_EFFECTIVE}"
-        env -i "PATH=${CPB_TRUSTED_PATH}" LC_ALL=C HOME=/ TERM=dumb "$@")
-    if [[ -n "${CPB_LOCK_FD:-}" ]]; then
-        "${cmd[@]}" </dev/null {CPB_LOCK_FD}<&-
-    else
-        "${cmd[@]}" </dev/null
-    fi
+    timeout --kill-after=2 "${CPB_TOOL_TIMEOUT_EFFECTIVE}" \
+        env -i "PATH=${CPB_TRUSTED_PATH}" LC_ALL=C HOME=/ TERM=dumb "$@" </dev/null
 }
 
 # _cpb_capture_program <program> <args...>: run and set CPB_OUT, CPB_ERR,
@@ -166,11 +162,17 @@ _cpb_run_clean() {
 # the separator, so the streams are split without a temporary file.
 _cpb_capture_program() {
     local sep="--cpb-capture-${RANDOM}${RANDOM}${RANDOM}--" all rest
-    all="$({
-        o="$(_cpb_run_clean "$@" 2>&3)"
-        r=$?
-        printf '\n%s\n%s\n%d' "${sep}" "${o}" "${r}"
-    } 3>&1)"
+    # The capture subshells close the lock descriptor first: only the main
+    # shell ever holds the lock, so it is released as soon as that process
+    # ends, even if it is killed while a tool still runs (CR-P04-013).
+    all="$(
+        [[ -z "${CPB_LOCK_FD:-}" ]] || exec {CPB_LOCK_FD}<&-
+        {
+            o="$(_cpb_run_clean "$@" 2>&3)"
+            r=$?
+            printf '\n%s\n%s\n%d' "${sep}" "${o}" "${r}"
+        } 3>&1
+    )"
     CPB_ERR="${all%%$'\n'"${sep}"$'\n'*}"
     CPB_ERR="${CPB_ERR%$'\n'}"
     rest="${all#*$'\n'"${sep}"$'\n'}"

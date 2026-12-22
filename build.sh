@@ -140,10 +140,10 @@ Options:
   -h, --help           Show this help.
 
 Exit codes:
-  0  success (check: passed; "PASS WITHOUT LOCK" when the lock is not
-     provisioned yet, so exclusive execution was not established)
-  1  usage error, or command not available yet
-  2  preflight failed; nothing changed
+  0  success (check: passed while holding the operation lock)
+  1  usage error, command not available yet, or an internal error
+  2  preflight failed, or required evidence missing (check: also when the
+     lock is not provisioned, not accessible or not safe); nothing changed
   6  lock busy: another operation holds the lock; nothing was inspected
   7  version or target not resolvable (unknown or unsupported)
   8  invalid profile data

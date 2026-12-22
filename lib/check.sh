@@ -6,8 +6,9 @@
 #   log file, probe file or installation directory; no repository metadata
 #   refresh. The report goes to stdout, diagnostics to stderr.
 # - The lock is probed at its one stable identity (lib/lock.sh). Busy: exit
-#   6 before any discovery. Not provisioned: discovery runs read-only and
-#   the result says that exclusive execution was not established.
+#   6 before any discovery. Not provisioned, denied, unsafe or a lock error:
+#   discovery runs read-only and the result is a failure (exit 2 unless
+#   manual work is found): a successful preflight needs the held lock.
 # - Unprivileged runs collect every safely readable piece of evidence,
 #   then exit 2. Privileges are never escalated.
 # - Exit precedence: lock busy 6, manual intervention 10, failure 2, 0.
@@ -61,7 +62,7 @@ _cpb_check_finish() {
 
 # cpb_check_run <workspace or empty>
 cpb_check_run() {
-    local workspace="$1" lock code locked=0
+    local workspace="$1" code locked=0
     trap '_cpb_check_internal_error "${LINENO}" "${BASH_COMMAND}"' ERR
     trap _cpb_check_exit_guard EXIT
     cpb_report_begin
@@ -74,9 +75,12 @@ cpb_check_run() {
     fi
 
     cpb_section lock
-    lock="$(cpb_host_path "$(cpb_lock_path "${CPB_STATE_DIR}")")"
+    # Only a held lock makes a successful preflight possible (P04-D1 as
+    # clarified in P04-A); every other outcome lets read-only discovery
+    # continue and fails the result, except contention (exit 6, nothing
+    # inspected).
     code=0
-    cpb_lock_probe "${lock}" || code=$?
+    cpb_lock_probe "${CPB_STATE_DIR}" || code=$?
     case "${CPB_LOCK_STATE}" in
     held)
         locked=1
@@ -89,11 +93,16 @@ cpb_check_run() {
         _cpb_check_finish "${CPB_EXIT_LOCK}" "LOCK BUSY (exit ${CPB_EXIT_LOCK})"
         ;;
     unprovisioned)
-        cpb_find UNVERIFIED lock.operation absent "${CPB_LOCK_DETAIL#"${CPB_TEST_ROOT}"}; exclusive execution not established; it is provisioned by the first authorized mutating operation"
+        cpb_find FAIL lock.operation absent "${CPB_LOCK_DETAIL}; exclusive execution not established, so the preflight cannot pass; the lock is provisioned by the first authorized mutating operation, never by check"
+        ;;
+    denied)
+        cpb_find FAIL lock.operation denied "${CPB_LOCK_DETAIL}; exclusive execution not established"
+        ;;
+    unsafe)
+        cpb_find FAIL lock.operation untrusted "${CPB_LOCK_DETAIL}; not used, changed or replaced; exclusive execution not established"
         ;;
     *)
-        cpb_find UNVERIFIED lock.operation "$([[ "${CPB_LOCK_STATE}" == denied ]] && echo denied || echo malformed)" \
-            "${CPB_LOCK_DETAIL//"${CPB_TEST_ROOT}"/}; exclusive execution not established"
+        cpb_find FAIL lock.operation failed "${CPB_LOCK_DETAIL:-the lock state could not be established}; exclusive execution not established"
         ;;
     esac
     : "${code}"
@@ -140,11 +149,9 @@ cpb_check_run() {
     "${CPB_EXIT_MANUAL}") _cpb_check_finish "${code}" "MANUAL INTERVENTION REQUIRED (exit ${code})" ;;
     "${CPB_EXIT_PREFLIGHT}") _cpb_check_finish "${code}" "FAIL (exit ${code})" ;;
     *)
-        if ((locked == 1)); then
-            _cpb_check_finish "${code}" PASS
-        else
-            _cpb_check_finish "${code}" 'PASS WITHOUT LOCK (read-only discovery; exclusive execution not established)'
-        fi
+        # exit 0 needs the held lock: every other lock state is a FAIL above
+        ((locked == 1)) || _cpb_check_internal_error "${LINENO}" 'success without the lock'
+        _cpb_check_finish "${code}" PASS
         ;;
     esac
 }

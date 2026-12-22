@@ -4,6 +4,7 @@
 # A fake tool lives in <root>/bin and reads its answers from <root>/data.
 # Outcome switches, checked in this order before any answer:
 #   data/hang/<tool>     every call sleeps (a real timeout of the wrapper)
+#                        after creating data/hanging-<tool>
 #   data/fail/<tool>     every call prints the content to stderr and exits
 #                        1, or the status in data/fail/<tool>.rc (124
 #                        simulates a timeout); permission denials and
@@ -21,7 +22,14 @@ if [[ -f "${D}/record-parent" && -r "/proc/${PPID}/environ" ]]; then
     tr '\0' '\n' <"/proc/${PPID}/environ" >>"${D}/parent-env"
     tr '\0' '\n' <"/proc/${PPID}/cmdline" | head -n3 | paste -sd' ' >>"${D}/parent-cmd"
 fi
+# data/record-fds: record the targets of every open descriptor of each tool
+if [[ -f "${D}/record-fds" ]]; then
+    for fd in "/proc/$$/fd"/*; do
+        printf '%s %s\n' "${TOOL}" "$(readlink "${fd}")" >>"${D}/fds"
+    done
+fi
 if [[ -f "${D}/hang/${TOOL}" ]]; then
+    : >"${D}/hanging-${TOOL}"
     exec sleep 30
 fi
 if [[ -f "${D}/fail/${TOOL}" ]]; then
