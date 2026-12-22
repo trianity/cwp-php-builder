@@ -1,0 +1,72 @@
+#!/bin/bash
+# fake rpm. Data:
+#   data/rpm/installed/<name>     lines "name|epoch:version-release|arch"
+#   data/rpm/verify/<name>        rpm -V output; data/rpm/verify/<name>.rc
+#   data/rpm/files/<name>         rpm -ql output
+#   data/rpm/owners               lines "path|package"
+#   data/rpm/whatrequires         lines "capability|package"
+source "$(dirname "$0")/_common.sh"
+args=("$@")
+names=()
+mode=query
+while (($# > 0)); do
+    case "$1" in
+    -q) ;;
+    -V) mode=verify ;;
+    -ql) mode=list ;;
+    -qf) mode=owner ;;
+    --whatrequires) mode=whatrequires ;;
+    --qf) shift ;;
+    --) ;;
+    -*) echo "fake rpm: unsupported option $1 in ${args[*]}" >&2 && exit 99 ;;
+    *) names+=("$1") ;;
+    esac
+    shift
+done
+rc=0
+for n in "${names[@]}"; do
+    case "${mode}" in
+    query)
+        if [[ -f "${D}/rpm/installed/${n}" ]]; then
+            cat "${D}/rpm/installed/${n}"
+        else
+            echo "package ${n} is not installed"
+            rc=$((rc + 1))
+        fi
+        ;;
+    verify)
+        if [[ ! -f "${D}/rpm/installed/${n}" ]]; then
+            echo "package ${n} is not installed"
+            rc=1
+            continue
+        fi
+        cat "${D}/rpm/verify/${n}" 2>/dev/null
+        [[ -f "${D}/rpm/verify/${n}.rc" ]] && rc="$(<"${D}/rpm/verify/${n}.rc")"
+        [[ -s "${D}/rpm/verify/${n}" && ! -f "${D}/rpm/verify/${n}.rc" ]] && rc=1
+        ;;
+    list)
+        if [[ ! -f "${D}/rpm/installed/${n}" ]]; then
+            echo "package ${n} is not installed"
+            rc=1
+        else
+            cat "${D}/rpm/files/${n}" 2>/dev/null
+        fi
+        ;;
+    owner)
+        if ! lookup "${D}/rpm/owners" "${n}"; then
+            echo "file ${n} is not owned by any package"
+            rc=1
+        fi
+        ;;
+    whatrequires)
+        found=0
+        if [[ -f "${D}/rpm/whatrequires" ]]; then
+            while IFS='|' read -r cap pkg; do
+                [[ "${cap}" == "${n}" ]] && echo "${pkg}" && found=1
+            done <"${D}/rpm/whatrequires"
+        fi
+        ((found)) || { echo "no package requires ${n}" && rc=1; }
+        ;;
+    esac
+done
+exit "${rc}"

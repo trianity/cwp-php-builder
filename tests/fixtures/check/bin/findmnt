@@ -1,0 +1,17 @@
+#!/bin/bash
+# fake findmnt -n -r -o TARGET,SOURCE,FSTYPE,OPTIONS,MAJ:MIN -T <path>
+# data/mounts: lines "target|source|fstype|options|maj:min|size|avail|itotal|iavail"
+source "$(dirname "$0")/_common.sh"
+path="${*: -1}"
+best='' best_len=-1
+while IFS='|' read -r target source fstype options majmin _; do
+    [[ -n "${target}" ]] || continue
+    if [[ "${path}" == "${target}" || "${path}" == "${target%/}/"* || "${target}" == / ]]; then
+        if ((${#target} > best_len)); then
+            best="${target} ${source} ${fstype} ${options} ${majmin}"
+            best_len=${#target}
+        fi
+    fi
+done <"${D}/mounts"
+[[ -n "${best}" ]] || exit 1
+echo "${best}"

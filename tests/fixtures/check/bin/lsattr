@@ -1,0 +1,7 @@
+#!/bin/bash
+# fake lsattr -d -- <path>: data/lsattr lines "path|flags", default no flags
+source "$(dirname "$0")/_common.sh"
+path="${*: -1}"
+[[ -e "${R}${path}" ]] || { echo "lsattr: No such file or directory while trying to stat ${path}" >&2 && exit 1; }
+flags="$(lookup "${D}/lsattr" "${path}")" || flags='--------------e-------'
+echo "${flags} ${path}"

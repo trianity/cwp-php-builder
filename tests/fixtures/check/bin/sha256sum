@@ -1,0 +1,6 @@
+#!/bin/bash
+# fake sha256sum -- <path>: digest of the fixture file, printed with the host path
+source "$(dirname "$0")/_common.sh"
+path="${*: -1}"
+out="$(/usr/bin/sha256sum -- "${R}${path}")" || exit 1
+echo "${out%% *}  ${path}"

@@ -1,0 +1,17 @@
+#!/bin/bash
+# fake systemctl:
+#   list-units ...      data/systemd/list-units
+#   show ... -- <unit>  data/systemd/<unit> (key=value), else not-found
+source "$(dirname "$0")/_common.sh"
+case "$1" in
+list-units) cat "${D}/systemd/list-units" 2>/dev/null ;;
+show)
+    unit="${*: -1}"
+    if [[ -f "${D}/systemd/${unit}" ]]; then
+        cat "${D}/systemd/${unit}"
+    else
+        printf 'Id=%s\nLoadState=not-found\nActiveState=inactive\nSubState=dead\nMainPID=0\n' "${unit}"
+    fi
+    ;;
+*) exit 2 ;;
+esac

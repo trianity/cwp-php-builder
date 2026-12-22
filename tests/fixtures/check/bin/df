@@ -1,0 +1,17 @@
+#!/bin/bash
+# fake df -B1 --output=size,avail,itotal,iavail -- <path> (data/mounts)
+source "$(dirname "$0")/_common.sh"
+path="${*: -1}"
+best='' best_len=-1
+while IFS='|' read -r target _ _ _ _ size avail itotal iavail; do
+    [[ -n "${target}" ]] || continue
+    if [[ "${path}" == "${target}" || "${path}" == "${target%/}/"* || "${target}" == / ]]; then
+        if ((${#target} > best_len)); then
+            best="${size} ${avail} ${itotal} ${iavail}"
+            best_len=${#target}
+        fi
+    fi
+done <"${D}/mounts"
+[[ -n "${best}" ]] || exit 1
+echo ' 1B-blocks     Avail Inodes IFree'
+echo "${best}"

@@ -1,0 +1,5 @@
+#!/bin/bash
+# fake monit summary: data/monit/summary
+source "$(dirname "$0")/_common.sh"
+[[ "$1" == summary ]] || exit 2
+cat "${D}/monit/summary"

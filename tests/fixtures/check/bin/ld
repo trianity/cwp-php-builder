@@ -1,0 +1,5 @@
+#!/bin/bash
+# fake ld --verbose: data/ld/verbose
+source "$(dirname "$0")/_common.sh"
+[[ "$*" == --verbose ]] || exit 2
+cat "${D}/ld/verbose"

@@ -16,6 +16,9 @@ readonly CPB_HOME
 
 # shellcheck source=lib/util.sh
 source "${CPB_HOME}/lib/util.sh"
+# Programs come from the trusted system directories only (lib/host.sh).
+PATH="${CPB_TRUSTED_PATH}"
+export PATH
 # shellcheck source=lib/profile.sh
 source "${CPB_HOME}/lib/profile.sh"
 # shellcheck source=lib/version.sh
@@ -28,6 +31,18 @@ source "${CPB_HOME}/lib/configure.sh"
 source "${CPB_HOME}/lib/resolve.sh"
 # shellcheck source=lib/plan.sh
 source "${CPB_HOME}/lib/plan.sh"
+# shellcheck source=lib/log.sh
+source "${CPB_HOME}/lib/log.sh"
+# shellcheck source=lib/lock.sh
+source "${CPB_HOME}/lib/lock.sh"
+# shellcheck source=lib/host.sh
+source "${CPB_HOME}/lib/host.sh"
+# shellcheck source=lib/report.sh
+source "${CPB_HOME}/lib/report.sh"
+# shellcheck source=lib/platform.sh
+source "${CPB_HOME}/lib/platform.sh"
+# shellcheck source=lib/check.sh
+source "${CPB_HOME}/lib/check.sh"
 
 usage() {
     cat <<'USAGE'
@@ -37,10 +52,17 @@ Commands:
   plan <version>       Resolve the profiles for an exact PHP version (for
                        example 8.5.14) and print the build plan. Changes
                        nothing; needs no root privileges and no network.
+  check <version>      Read-only preflight of this host for that plan:
+                       platform, repositories, packages, build input
+                       integrity, dependency evidence, filesystems, CWP
+                       services, target state and recovery state. Creates,
+                       changes and deletes nothing; never escalates
+                       privileges. Needs root for complete evidence: an
+                       unprivileged run reports what it could read and
+                       exits 2. Report on stdout, diagnostics on stderr.
   help                 Show this help.
 
 Not available yet (see docs/roadmap.md):
-  check <version>      read-only preflight
   fetch <version>      download and verify the sources
   build <version>      build and validate an activation candidate; prints
                        its build id; the live installation is not touched
@@ -58,13 +80,28 @@ Options:
                        support matrix lists for the requested PHP version.
   --profile-dir <dir>  Use another profile tree. Test-only: requires
                        CPB_TEST_ALLOW_PROFILE_DIR=1 and a non-root user.
+  --workspace <dir>    check: validate this absolute directory as the build
+                       workspace instead of /var/lib/cwp-php-builder/work.
+                       It is inspected (its nearest existing parent if it
+                       does not exist), never created; the installation
+                       target, candidate, journal and lock do not move.
+  --test-root <dir>    check: read the host from a fixture tree. Test-only:
+                       requires CPB_TEST_ALLOW_TEST_ROOT=1 and a non-root
+                       user.
   -h, --help           Show this help.
 
 Exit codes:
-  0  success
+  0  success (check: passed; "PASS WITHOUT LOCK" when the lock is not
+     provisioned yet, so exclusive execution was not established)
   1  usage error, or command not available yet
+  2  preflight failed; nothing changed
+  6  lock busy: another operation holds the lock; nothing was inspected
   7  version or target not resolvable (unknown or unsupported)
   8  invalid profile data
+  10 manual intervention required: an unfinished operation journal or an
+     inconsistent or partial target installation; nothing changed
+  Precedence when several apply: 1, 8 and 7 stop before discovery; then
+  6; then 10; then 2.
 USAGE
 }
 
@@ -76,12 +113,13 @@ usage_error() {
 
 # Roadmap prompt that delivers each documented but unimplemented command.
 declare -A LATER_COMMANDS=(
-    [check]=P04 [fetch]=P05 [build]=P05-P10 [install]=P11A [activate]=P11A
+    [fetch]=P05 [build]=P05-P10 [install]=P11A [activate]=P11A
     [verify]=P11A [rollback]=P11A [status]=P11A [recover]=P11A
 )
 
 main() {
     local opt_os='' opt_profile_dir='' have_os=0 have_profile_dir=0
+    local opt_workspace='' opt_test_root='' have_workspace=0 have_test_root=0
     local -a args=()
 
     while (($# > 0)); do
@@ -98,6 +136,17 @@ main() {
             else
                 ((have_profile_dir == 0)) || usage_error "option --profile-dir given more than once"
                 opt_profile_dir="$2" have_profile_dir=1
+            fi
+            shift 2
+            ;;
+        --workspace | --test-root)
+            (($# >= 2)) || usage_error "option $1 requires a value"
+            if [[ "$1" == --workspace ]]; then
+                ((have_workspace == 0)) || usage_error "option --workspace given more than once"
+                opt_workspace="$2" have_workspace=1
+            else
+                ((have_test_root == 0)) || usage_error "option --test-root given more than once"
+                opt_test_root="$2" have_test_root=1
             fi
             shift 2
             ;;
@@ -132,6 +181,22 @@ main() {
     else
         args=("${args[@]:1}")
     fi
+    if [[ "${command}" != check ]]; then
+        ((have_workspace == 0)) || usage_error '--workspace is only valid for check'
+        ((have_test_root == 0)) || usage_error '--test-root is only valid for check'
+    fi
+    if ((have_workspace == 1)); then
+        [[ "${opt_workspace}" == /* ]] || usage_error '--workspace requires an absolute path'
+        [[ "${opt_workspace}" != *//* && "${opt_workspace}/" != */./* && "${opt_workspace}/" != */../* &&
+            "${opt_workspace}" != / ]] ||
+            usage_error '--workspace requires a normalized absolute path (no ".", ".." or "//" segments, not /)'
+        opt_workspace="${opt_workspace%/}"
+    fi
+    if ((have_test_root == 1)); then
+        cpb_host_init "${opt_test_root}" || usage_error 'invalid --test-root'
+    else
+        cpb_host_init ''
+    fi
 
     case "${command}" in
     help)
@@ -142,6 +207,10 @@ main() {
         ((${#args[@]} == 1)) || usage_error 'plan requires exactly one version, for example: build.sh plan 8.5.14'
         cmd_plan "${args[0]}" "${opt_os}" "${opt_profile_dir}"
         ;;
+    check)
+        ((${#args[@]} == 1)) || usage_error 'check requires exactly one version, for example: build.sh check 8.5.14'
+        cmd_check "${args[0]}" "${opt_os}" "${opt_profile_dir}" "${opt_workspace}"
+        ;;
     *)
         if [[ -n "${LATER_COMMANDS[${command}]:-}" ]]; then
             cpb_die "${CPB_EXIT_USAGE}" "command '${command}' is not available yet (roadmap ${LATER_COMMANDS[${command}]})"
@@ -151,23 +220,36 @@ main() {
     esac
 }
 
-# cmd_plan <version> <os or empty> <profile dir or empty>
-# Resolve and print the plan. Reads the profile tree only; writes nothing,
-# runs no external program except realpath, sort and stat.
-cmd_plan() {
-    local version="$1" os="$2" profile_dir="$3" root label source
+# _resolve_profiles <version> <os or empty> <profile dir or empty>: resolve
+# the plan model; sets PLAN_SOURCE.
+_resolve_profiles() {
+    local version="$1" os="$2" profile_dir="$3" root label
     cpb_version_minor "${version}" >/dev/null ||
         usage_error "malformed version '${version}' (expected an exact version such as 8.5.14)"
     if [[ -n "${profile_dir}" ]]; then
         root="$(realpath -e -- "${profile_dir}" 2>/dev/null)" ||
             cpb_die "${CPB_EXIT_PROFILE}" "<profile-dir>: profile directory not found"
-        label='<profile-dir>' source='test override (--profile-dir)'
+        label='<profile-dir>' PLAN_SOURCE='test override (--profile-dir)'
     else
-        root="${CPB_HOME}/profiles" label=profiles source=repository
+        root="${CPB_HOME}/profiles" label=profiles PLAN_SOURCE=repository
     fi
     cpb_check_data_dir "${root}" "${label}"
     cpb_resolve "${root}" "${label}" "${version}" "${os}"
-    cpb_plan_render "${source}"
+}
+
+# cmd_check <version> <os or empty> <profile dir or empty> <workspace or empty>
+# Resolve, then run the read-only preflight (lib/check.sh).
+cmd_check() {
+    _resolve_profiles "$1" "$2" "$3"
+    cpb_check_run "$4"
+}
+
+# cmd_plan <version> <os or empty> <profile dir or empty>
+# Resolve and print the plan. Reads the profile tree only; writes nothing,
+# runs no external program except realpath, sort and stat.
+cmd_plan() {
+    _resolve_profiles "$1" "$2" "$3"
+    cpb_plan_render "${PLAN_SOURCE}"
 }
 
 main "$@"

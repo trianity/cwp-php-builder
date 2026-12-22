@@ -1,0 +1,4 @@
+#!/bin/bash
+# fake nproc: data/nproc (default 4)
+source "$(dirname "$0")/_common.sh"
+cat "${D}/nproc" 2>/dev/null || echo 4

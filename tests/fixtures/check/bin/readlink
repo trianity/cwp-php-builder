@@ -1,0 +1,5 @@
+#!/bin/bash
+# fake readlink -- <path>: the link text inside the fixture tree
+source "$(dirname "$0")/_common.sh"
+path="${*: -1}"
+/usr/bin/readlink -- "${R}${path}"

@@ -1,0 +1,6 @@
+#!/bin/bash
+# fake quota -w -u|-g -- root: data/quota/user, data/quota/group (+ .rc)
+source "$(dirname "$0")/_common.sh"
+case "$2" in -u) kind=user ;; -g) kind=group ;; *) exit 2 ;; esac
+cat "${D}/quota/${kind}" 2>/dev/null
+exit "$(cat "${D}/quota/${kind}.rc" 2>/dev/null || echo 0)"
