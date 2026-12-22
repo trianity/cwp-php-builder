@@ -53,6 +53,8 @@ source "${CPB_HOME}/lib/storage.sh"
 source "${CPB_HOME}/lib/cwp.sh"
 # shellcheck source=lib/target.sh
 source "${CPB_HOME}/lib/target.sh"
+# shellcheck source=lib/fingerprint.sh
+source "${CPB_HOME}/lib/fingerprint.sh"
 # shellcheck source=lib/check.sh
 source "${CPB_HOME}/lib/check.sh"
 

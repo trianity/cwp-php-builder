@@ -101,6 +101,8 @@ cpb_check_run() {
     cpb_recovery_discover
     cpb_section target
     cpb_target_discover
+    cpb_section fingerprint
+    cpb_fingerprint_discover
 
     cpb_section state
     cpb_state_render

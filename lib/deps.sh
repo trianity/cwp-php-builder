@@ -159,7 +159,7 @@ cpb_rpmv_compare() {
 
 # --- discovery ----------------------------------------------------------------
 
-CPB_INC_ORDER=() CPB_LINK_ORDER=() CPB_LOADER_DIRS=() CPB_INC_EV='' CPB_LINK_EV=''
+CPB_INC_ORDER=() CPB_LINK_ORDER=() CPB_LOADER_DIRS=() CPB_LOADER_FILES=() CPB_INC_EV='' CPB_LINK_EV=''
 readonly -a CPB_LOADER_DEFAULT_DIRS=(/lib64 /usr/lib64)
 
 # _cpb_owner <path>: owning package or nothing.
@@ -262,6 +262,7 @@ _cpb_ldconf_read() {
     mapped="$(cpb_host_path "${file}")"
     [[ -e "${mapped}" ]] || return 0
     [[ -r "${mapped}" ]] || return 1
+    CPB_LOADER_FILES+=("${file}")
     while IFS= read -r line || [[ -n "${line}" ]]; do
         line="${line%%#*}"
         line="${line#"${line%%[![:space:]]*}"}"
@@ -288,7 +289,7 @@ _cpb_ldconf_read() {
 }
 
 _cpb_deps_loader() {
-    CPB_LOADER_DIRS=()
+    CPB_LOADER_DIRS=() CPB_LOADER_FILES=()
     if ! _cpb_ldconf_read /etc/ld.so.conf; then # policy-allow: CPB011 read-only discovery of the global linker configuration
         cpb_find UNVERIFIED deps.loader denied 'the global linker configuration cannot be read completely'
     fi

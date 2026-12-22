@@ -17,7 +17,7 @@ readonly -a CPB_GLOBAL_PHP=(/usr/local/bin/php /usr/bin/php)
 readonly CPB_MONIT_TEMPLATE_DIR='/usr/local/cwpsrv/htdocs/resources/conf/monit.d' # policy-allow: CPB002 read-only reference to the vendor template, never written
 
 declare -gA CPB_UNIT=()
-CPB_PANEL_EXES=()
+CPB_PANEL_EXES=() CPB_PANEL_LIBS=()
 
 # _cpb_cwp_show <unit>: CPB_UNIT from systemctl show (key=value lines).
 _cpb_cwp_show() {
@@ -135,6 +135,7 @@ _cpb_cwp_maps() {
         [[ -z "${seen[${path}]+set}" ]] || continue
         seen[${path}]=1
         MAPS_COUNT=$((MAPS_COUNT + 1))
+        CPB_PANEL_LIBS+=("${path}")
         cpb_state "panel.${unit}.map:${path##*/}" "${path} inode ${inode}"
     done <<<"${CPB_OUT}"
 }
@@ -405,7 +406,7 @@ _cpb_cwp_php_one() {
 
 # cpb_cwp_discover: every CWP aspect, read-only.
 cpb_cwp_discover() {
-    CPB_PANEL_EXES=()
+    CPB_PANEL_EXES=() CPB_PANEL_LIBS=()
     _cpb_cwp_services
     _cpb_cwp_account
     _cpb_cwp_monit
