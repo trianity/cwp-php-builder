@@ -153,7 +153,7 @@ The workspace candidate `/usr/local/src/cwp-php-builder/` was evaluated against 
 | Criterion | `/var/lib/cwp-php-builder/work` | `/usr/local/src/cwp-php-builder` |
 | --- | --- | --- |
 | Capacity | Usually the root filesystem; O-18 measures it | Usually the root filesystem too; no advantage |
-| `noexec` | `/var` is rarely `noexec`; `/var/tmp` sometimes is, which is why the workspace avoids it. Preflight must test exec anyway | `/usr/local` is rarely `noexec`; same preflight test needed |
+| `noexec` | `/var` is rarely `noexec`; `/var/tmp` sometimes is, which is why the workspace avoids it. `check` reports execution from evidence; the build probes it actively before compiling (P04-D2) | `/usr/local` is rarely `noexec`; same checks needed |
 | Permissions | Inside the builder's `0700 root` state directory | `/usr/local/src` is `0755` and shared; a private `0700` subdirectory is required |
 | Ownership | Only the builder writes under its state directory | Shared: CWP hooks change into `/usr/local/src` (`hooks/el9/8.5/external_modules/pspell.sh:27`, `ssh2.sh:22`) and legacy builders delete and recreate `/usr/local/src/php-build` (`builders/build-php-fpm85-el9.sh:101-103`) **[R]** |
 | Cleanup | Workspace deletion stays inside a builder-owned tree | Must never touch neighbours written by CWP or legacy scripts |
@@ -234,7 +234,7 @@ Layouts differ between providers (for example Contabo, Tarhely.eu, self-hosted K
 
 - the resolved mount point and mount identity (device number), to know which locations share a filesystem;
 - filesystem type, free space and free inodes;
-- read-only and `noexec` mounts, and the effective ability to write and execute (a test file in the location);
+- read-only and `noexec` mounts, and the effective ability to write and execute as `VERIFIED`, `DENIED` or `UNVERIFIED` from evidence, without writing a test file (P04-D2, [standalone-builder.md §2.1](standalone-builder.md#21-check-p04)); the build performs the active probes before compiling;
 - applicable user and group quotas for root;
 - the SELinux mode and the relevant contexts.
 
@@ -246,3 +246,5 @@ Rules:
 - The workspace may be on a different filesystem from the activation target.
 - The candidate, the previous installation and failed candidates are always created on the filesystem of the live prefix, and activation uses `rename(2)` only. If source and target are on different filesystems, activation stops; it never degrades into a copy.
 - The builder never remounts filesystems, changes quotas, disables SELinux or weakens other security settings. If no suitable workspace exists, `check` fails with a diagnostic that names the location, the missing capability and the configuration option to choose another workspace.
+
+P04 implementation: the locations are the state directory, the cache, the workspace and the candidate directory (the parent of the live prefix, where candidate, previous and failed trees live). Each is inspected at its nearest existing parent and never created. The needs are estimates until P05 measures a build: state 64 MiB and 2,000 inodes, cache 64 MiB and 200 inodes, workspace 3,072 MiB and 150,000 inodes, candidate 1,024 MiB and 40,000 inodes (candidate plus one retained failed candidate), plus a 20% margin, summed once per filesystem (device number). Quotas are evaluated when the mount options enable them, from `quota -w` for root; without the tool they are reported as unverified. A live prefix on another filesystem than its parent directory is refused (activation would need a copy).

@@ -1,0 +1,5 @@
+#!/bin/bash
+# fake matchpathcon -n -- <path>: data/matchpathcon "path|context"
+source "$(dirname "$0")/_common.sh"
+path="${*: -1}"
+lookup "${D}/matchpathcon" "${path}" || echo 'system_u:object_r:usr_t:s0'

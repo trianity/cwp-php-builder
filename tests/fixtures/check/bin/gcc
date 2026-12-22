@@ -1,0 +1,8 @@
+#!/bin/bash
+# fake gcc: -E -Wp,-v (include search list on stderr), -print-search-dirs
+source "$(dirname "$0")/_common.sh"
+case " $* " in
+*' -Wp,-v '*) cat "${D}/gcc/include-search" >&2 ;;
+*' -print-search-dirs '*) cat "${D}/gcc/search-dirs" ;;
+*) exit 2 ;;
+esac

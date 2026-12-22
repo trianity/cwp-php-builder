@@ -97,6 +97,19 @@ git diff tests/fixtures/plan/el9-8.5.14.txt
 
 Never regenerate it to make a failing test pass without understanding the difference. The golden test is backed by targeted assertions, so a regenerated file alone does not hide a regression.
 
+## The check command and its fixtures
+
+`./build.sh check 8.5.14` is a read-only preflight (architecture [§2.1](docs/architecture/standalone-builder.md#21-check-p04)). It creates nothing, writes its report to stdout and diagnostics to stderr, and exits `0` (passed), `2` (preflight failed), `6` (lock busy, nothing inspected) or `10` (manual intervention required), besides the plan's `1`, `7` and `8`. Run unprivileged, it collects what it can and exits `2`.
+
+- Discovery is passive (architecture §2.1, P04-D5). It reads host files only through `cpb_host_path` and `cpb_read_file`, and runs only fixed system tools, through `cpb_capture` (trusted directories, clean environment, timeout). It never executes a discovered program (PHP, panel, Monit) and never runs dnf; `cpb_trusted_exec` refuses while `check` runs. Every `rpm -V` carries `--noscript`. Never call a host tool directly from discovery code.
+- Every text that leaves the process goes through `cpb_sanitize` (`lib/util.sh`): use `cpb_find`, `cpb_state`, `cpb_err`, `cpb_hint`, `cpb_log` and `cpb_log_run`, which apply it, and add a pattern there (with a synthetic `EXAMPLE_ONLY` test) rather than filtering at a call site.
+- A finding identifier's requirement level (required, optional, deferred) comes from `CPB_REQUIREMENTS` in `lib/report.sh`; a new identifier is required unless the matrix says otherwise.
+- Report every finding with `cpb_find STATUS id evidence message` and every state with `cpb_state key value [volatile]`. Keep absence, denial, a missing tool and malformed output apart; never report missing evidence as absence or success.
+- L3 tests use `tests/unit/check_helper.bash`: `check_host` builds a healthy fixture host in `$ROOT` (simulated root, AlmaLinux 9, one XFS root, provisioned lock, installed packages, CWP panel services), then a test changes one aspect and calls `run_check`. The fake tools in `tests/fixtures/check/bin` read their answers from `$ROOT/data`; `data/fail/<tool>` makes a tool fail with the given message (`.rc` sets the status), `data/hang/<tool>` makes it hang, `data/empty/<tool>` and `data/garbage/<tool>` make it print nothing or the given text, `remove_tool` simulates a missing tool, `set_identity` simulates the effective UID. The fake tools leave side-effect sentinels (an `rpm -V` without `--noscript`, a PHP run, a dnf or monit call), and `fake_php` installs the build's `php-config` beside it (`php_config` sets another version or `ini_dir`).
+- Test-only environment switches, honoured only together with `--test-root`: `CPB_TEST_TOOL_TIMEOUT` (1–600 seconds instead of the fixed 60) and `CPB_TEST_INTERNAL_FAULT=unbound` (an internal error, to test the exit guard). The entry point drops every other inherited variable.
+- `--test-root` is for tests only: it needs `CPB_TEST_ALLOW_TEST_ROOT=1` and a real non-root user. Tests that need root are skipped in the normal run; see [el9-integration.md §8.2](docs/testing/el9-integration.md#82-supplementary-user-namespace-stage-proposed).
+- Fixture data uses `example.org`, generic device names and made-up identities; never copy real host details into fixtures.
+
 ## Updating a pinned tool
 
 1. Edit the line in `tests/tools/tools.lock`: version, URL and pin. For release assets use the sha256 digest published on the GitHub release; for Git tools use the commit the tag resolves to.

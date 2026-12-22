@@ -1,0 +1,5 @@
+#!/bin/bash
+# fake uname: -m prints data/uname-m (default x86_64)
+source "$(dirname "$0")/_common.sh"
+[[ "$*" == -m ]] || exit 2
+cat "${D}/uname-m" 2>/dev/null || echo x86_64

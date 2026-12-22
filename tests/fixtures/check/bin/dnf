@@ -1,0 +1,48 @@
+#!/bin/bash
+# fake dnf (cache-only queries). Data:
+#   data/dnf/nocache          present: no cached metadata (error, exit 1)
+#   data/dnf/repolist         lines "id name"
+#   data/dnf/available        lines "name|evr|arch|repoid"
+#   data/dnf/requires/<name>  requirement lines of an available package
+#   data/dnf/calls            every call is appended here (tests check flags)
+# Side effects of EL9 dnf 4 even with -C, simulated in the fixture tree:
+# its three log files and the cache metadata lock.
+source "$(dirname "$0")/_common.sh"
+mkdir -p "${D}/dnf" "${R}/var/log" "${R}/var/cache/dnf"
+printf '%s\n' "$*" >>"${D}/dnf/calls"
+touch "${R}/var/log/dnf.log" "${R}/var/log/dnf.librepo.log" "${R}/var/log/dnf.rpm.log"
+printf '%s\n' "$$" >"${R}/var/cache/dnf/metadata_lock.pid"
+[[ " $* " == *' -C '* ]] || { echo 'fake dnf: refusing a call without -C' >&2 && exit 98; }
+if [[ -f "${D}/dnf/nocache" ]]; then
+    echo "Error: Cache-only enabled but no cache for 'baseos'" >&2
+    exit 1
+fi
+names=()
+cmd='' requires=0
+for a in "$@"; do
+    case "${a}" in
+    repolist | repoquery) cmd="${a}" ;;
+    --requires) requires=1 ;;
+    -* | '%{name}|%{evr}|%{arch}|%{repoid}') ;;
+    *) names+=("${a}") ;;
+    esac
+done
+case "${cmd}" in
+repolist)
+    echo 'repo id                    repo name'
+    cat "${D}/dnf/repolist" 2>/dev/null
+    ;;
+repoquery)
+    for n in "${names[@]}"; do
+        if ((requires)); then
+            cat "${D}/dnf/requires/${n}" 2>/dev/null
+        elif [[ -f "${D}/dnf/available" ]]; then
+            while IFS= read -r line; do
+                [[ "${line%%|*}" == "${n}" ]] && echo "${line}"
+            done <"${D}/dnf/available"
+        fi
+    done
+    ;;
+*) exit 2 ;;
+esac
+exit 0

@@ -1,0 +1,11 @@
+#!/bin/bash
+# fake getent passwd|group <name>: data/getent/passwd, data/getent/group
+source "$(dirname "$0")/_common.sh"
+[[ "$1" == passwd || "$1" == group ]] || exit 1
+db="$1"
+shift
+[[ "$1" == -- ]] && shift
+while IFS= read -r line; do
+    [[ "${line%%:*}" == "$1" ]] && echo "${line}" && exit 0
+done <"${D}/getent/${db}"
+exit 2

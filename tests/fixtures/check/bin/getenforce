@@ -1,0 +1,4 @@
+#!/bin/bash
+# fake getenforce: data/getenforce (default Disabled)
+source "$(dirname "$0")/_common.sh"
+cat "${D}/getenforce" 2>/dev/null || echo Disabled

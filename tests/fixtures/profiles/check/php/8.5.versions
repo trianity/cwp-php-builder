@@ -1,0 +1,4 @@
+# Fixture manifest for the Bats tests. The digests are sha256 of the text
+# "fixture php-<version>" (no newline); the URLs do not exist.
+8.5.13 22f68496260535c3b6bcf5c38aa7ff54d6b4e84c1c9dd0b07ba77c036f67659e https://example.org/distributions/php-8.5.13.tar.xz
+8.5.14 45cfff3c339db19426abc6f7e87a5a1b3993e28e1b3b5fa41d20541c6bd5e75e https://example.org/distributions/php-8.5.14.tar.xz

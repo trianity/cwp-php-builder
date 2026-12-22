@@ -1,0 +1,20 @@
+#!/bin/bash
+# fake pkg-config --path|--modversion|--variable=<v> <module>
+# data/pkgconfig/<module>: key=value lines (path, modversion, includedir, libdir)
+source "$(dirname "$0")/_common.sh"
+mod="${*: -1}"
+f="${D}/pkgconfig/${mod}"
+if [[ ! -f "${f}" ]]; then
+    echo "Package ${mod} was not found in the pkg-config search path." >&2
+    exit 1
+fi
+case "$1" in
+--path) key=path ;;
+--modversion) key=modversion ;;
+--variable=*) key="${1#--variable=}" ;;
+*) exit 2 ;;
+esac
+while IFS='=' read -r k v; do
+    [[ "${k}" == "${key}" ]] && echo "${v}" && exit 0
+done <"${f}"
+echo

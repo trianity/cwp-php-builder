@@ -1,0 +1,35 @@
+#!/bin/bash
+# fake stat -c <format> -- <path>. Supports %u %g %a %F %C %i.
+# data/stat: lines "path|uid|gid|mode|type|context" override the real file;
+# otherwise uid and gid are 0 and mode, type and inode come from the fixture
+# tree. A missing path fails like stat.
+source "$(dirname "$0")/_common.sh"
+fmt=''
+while (($# > 1)); do
+    case "$1" in
+    -c) fmt="$2" && shift ;;
+    -L | --) ;;
+    esac
+    shift
+done
+path="$1"
+if over="$(lookup "${D}/stat" "${path}")"; then
+    IFS='|' read -r uid gid mode type ctx <<<"${over}"
+    inode=1
+else
+    real="${R}${path}"
+    if [[ ! -e "${real}" && ! -L "${real}" ]]; then
+        echo "stat: cannot statx '${path}': No such file or directory" >&2
+        exit 1
+    fi
+    read -r mode type inode < <(/usr/bin/stat -c '%a|%F|%i' -- "${real}" | tr '|' ' ' | sed 's/regular empty file/regular_file/; s/regular file/regular_file/; s/symbolic link/symbolic_link/')
+    type="${type//_/ }"
+    uid=0 gid=0 ctx='system_u:object_r:default_t:s0'
+fi
+out="${fmt//%u/${uid}}"
+out="${out//%g/${gid}}"
+out="${out//%a/${mode}}"
+out="${out//%F/${type}}"
+out="${out//%C/${ctx}}"
+out="${out//%i/${inode}}"
+echo "${out}"

@@ -105,7 +105,7 @@ setup() {
 
 @test "cli: documented but unimplemented commands are refused" {
     local cmd
-    for cmd in check fetch build install verify rollback status; do
+    for cmd in fetch build install verify rollback status; do
         run --separate-stderr "${BUILD_SH}" "${cmd}" 8.5.14
         assert_failure 1
         assert_output ''
