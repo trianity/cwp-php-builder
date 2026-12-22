@@ -144,3 +144,80 @@ no_marks() {
     run sort -u "${ROOT}/data/parent-cmd"
     assert_output 'timeout --kill-after=2 30'
 }
+
+# --- P04-A2 CR-P04A-005: the canonical entries are required; one restart -------
+
+TRUSTED_PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+# golden_plan <env args...>: the plan under exactly this environment
+golden_plan() {
+    run --separate-stderr env -i "$@" "${BUILD_SH}" plan 8.5.14
+    assert_success
+    [[ -z "${stderr}" ]]
+    diff -u "${GOLDEN}" <(printf '%s\n' "${output}")
+}
+
+@test "bootstrap: the normal environment gives the golden plan (control)" {
+    golden_plan "PATH=${TRUSTED_PATH}" LC_ALL=C
+}
+
+@test "bootstrap: an empty environment is restarted, never trusted (re-review)" {
+    run --separate-stderr env -i "${BUILD_SH}" help
+    assert_success
+    [[ "${output}" == 'usage: build.sh'* ]]
+    [[ -z "${stderr}" ]]
+    golden_plan
+}
+
+@test "bootstrap: an incomplete environment is restarted" {
+    golden_plan "PATH=${TRUSTED_PATH}"
+    golden_plan LC_ALL=C
+}
+
+# (a duplicate entry is refused by the same count, but env(1) cannot
+# create one: it sets each name once)
+@test "bootstrap: a different PATH or LC_ALL is restarted (control: already handled)" {
+    golden_plan "PATH=/usr/bin:/bin" LC_ALL=C
+    golden_plan "PATH=${TRUSTED_PATH}" LC_ALL=hu_HU.UTF-8
+}
+
+@test "bootstrap: an unexpected entry is restarted and never reaches programs" {
+    golden_plan "PATH=${TRUSTED_PATH}" LC_ALL=C CPB_EXAMPLE_UNEXPECTED=EXAMPLE_ONLY
+}
+
+@test "bootstrap: an environment still unclean after the restart fails closed, once" {
+    # what a second pass would see if the restart could not clean it
+    run --separate-stderr env -i "PATH=${TRUSTED_PATH}" LC_ALL=C CPB_BOOT_REEXEC=1 \
+        CPB_EXAMPLE_UNEXPECTED=EXAMPLE_ONLY "${BUILD_SH}" help
+    assert_failure 1
+    [[ -z "${output}" ]]
+    [[ "${stderr}" == 'build.sh: error: internal error: the environment is not clean after the trusted restart (or /proc cannot be read); nothing was changed' ]]
+    # without privileged mode (no "bash -p"), /proc is not trusted either
+    run --separate-stderr env -i "PATH=${TRUSTED_PATH}" LC_ALL=C CPB_BOOT_REEXEC=1 /bin/bash "${BUILD_SH}" help
+    assert_failure 1
+    [[ "${stderr}" == *'not clean after the trusted restart'* ]]
+    # control: a clean restarted environment runs
+    run --separate-stderr env -i "PATH=${TRUSTED_PATH}" LC_ALL=C CPB_BOOT_REEXEC=1 "${BUILD_SH}" help
+    assert_success
+}
+
+@test "bootstrap: the restart marker is never passed on to programs" {
+    check_host
+    put data/record-parent
+    run env -i "PATH=${TRUSTED_PATH}" CPB_TEST_ALLOW_TEST_ROOT=1 CPB_TEST_ALLOW_PROFILE_DIR=1 \
+        "${BUILD_SH}" --profile-dir "${CHECK_PROFILES}" --test-root "${ROOT}" check 8.5.14
+    assert_success
+    run bash -c 'grep -v "^_=" "$1" | sort -u' _ "${ROOT}/data/parent-env"
+    assert_output "$(printf '%s\n' 'LC_ALL=C' "PATH=${TRUSTED_PATH}")"
+}
+
+@test "bootstrap: the tool timeout still applies after a restart from an empty environment" {
+    check_host
+    put data/hang/rpm
+    local start=${SECONDS}
+    run env -i CPB_TEST_ALLOW_TEST_ROOT=1 CPB_TEST_ALLOW_PROFILE_DIR=1 CPB_TEST_TOOL_TIMEOUT=2 \
+        "${BUILD_SH}" --profile-dir "${CHECK_PROFILES}" --test-root "${ROOT}" check 8.5.14
+    assert_failure 2
+    ((SECONDS - start < 60))
+    [[ "${output}" == *'[timeout]'* ]]
+}

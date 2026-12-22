@@ -18,26 +18,38 @@
 #   PATH and LC_ALL. The installation directory and the caller's initial
 #   environment (for example the dynamic loader variables that act before
 #   the first line runs) are trusted; see the architecture.
-cpb_boot_env=() cpb_boot_clean=0
+# - The canonical PATH and LC_ALL must each be present exactly once
+#   (CR-P04A-005): an empty or incomplete environment is not clean. The
+#   restart is bounded: it carries CPB_BOOT_REEXEC=1, and an environment
+#   that is still not clean (or not readable) after it is an internal
+#   error (exit 1), never another restart.
+cpb_boot_env=() cpb_boot_clean=0 cpb_boot_path=0 cpb_boot_lc=0
 if [[ -o privileged && -r "/proc/$$/environ" ]]; then
     mapfile -d '' -t cpb_boot_env <"/proc/$$/environ"
     cpb_boot_clean=1
     for cpb_boot_var in "${cpb_boot_env[@]}"; do
         case "${cpb_boot_var}" in
-        PATH=/usr/sbin:/usr/bin:/sbin:/bin | LC_ALL=C) ;;
+        PATH=/usr/sbin:/usr/bin:/sbin:/bin) cpb_boot_path=$((cpb_boot_path + 1)) ;;
+        LC_ALL=C) cpb_boot_lc=$((cpb_boot_lc + 1)) ;;
+        CPB_BOOT_REEXEC=1) ;;
         CPB_TEST_ALLOW_TEST_ROOT=* | CPB_TEST_ALLOW_PROFILE_DIR=* | CPB_TEST_INTERNAL_FAULT=* | CPB_TEST_TOOL_TIMEOUT=*) ;;
         *) cpb_boot_clean=0 ;;
         esac
     done
+    ((cpb_boot_path == 1 && cpb_boot_lc == 1)) || cpb_boot_clean=0
 fi
 if ((cpb_boot_clean == 0)); then
-    cpb_boot_env=(PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C)
+    if [[ "${CPB_BOOT_REEXEC:-}" == 1 ]]; then
+        printf '%s\n' 'build.sh: error: internal error: the environment is not clean after the trusted restart (or /proc cannot be read); nothing was changed' >&2
+        exit 1
+    fi
+    cpb_boot_env=(PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C CPB_BOOT_REEXEC=1)
     for cpb_boot_var in CPB_TEST_ALLOW_TEST_ROOT CPB_TEST_ALLOW_PROFILE_DIR CPB_TEST_INTERNAL_FAULT CPB_TEST_TOOL_TIMEOUT; do
         [[ -z "${!cpb_boot_var+set}" ]] || cpb_boot_env+=("${cpb_boot_var}=${!cpb_boot_var}")
     done
     exec /usr/bin/env -i "${cpb_boot_env[@]}" /bin/bash -p -- "${BASH_SOURCE[0]}" "$@"
 fi
-unset cpb_boot_env cpb_boot_clean cpb_boot_var
+unset cpb_boot_env cpb_boot_clean cpb_boot_var cpb_boot_path cpb_boot_lc CPB_BOOT_REEXEC
 export -n CPB_TEST_ALLOW_TEST_ROOT CPB_TEST_ALLOW_PROFILE_DIR CPB_TEST_INTERNAL_FAULT CPB_TEST_TOOL_TIMEOUT \
     PWD OLDPWD SHLVL
 umask 077
