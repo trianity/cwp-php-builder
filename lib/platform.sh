@@ -25,7 +25,7 @@ cpb_platform_os() {
     local content id like version major family want
     if ! cpb_read_file /etc/os-release; then
         cpb_find FAIL platform.os "${CPB_EV}" "/etc/os-release cannot be read: the operating system is unknown"
-        return
+        return 0
     fi
     content="${CPB_OUT}"
     id="$(_cpb_osrelease_value "${content}" ID)" || id=''
@@ -33,7 +33,7 @@ cpb_platform_os() {
     like="$(_cpb_osrelease_value "${content}" ID_LIKE)" || like=''
     if [[ ! "${id}" =~ ^[${CPB_LOWER}${CPB_DIGIT}._-]{1,32}$ || ! "${version}" =~ ^[${CPB_DIGIT}]{1,4}(\.[${CPB_DIGIT}]{1,4})*$ ]]; then
         cpb_find FAIL platform.os malformed '/etc/os-release has no valid ID and VERSION_ID'
-        return
+        return 0
     fi
     cpb_state platform.os "${id} ${version}"
     major="${version%%.*}"
@@ -42,7 +42,7 @@ cpb_platform_os() {
         family="${BASH_REMATCH[1]}"
         if [[ "${family}" == el && (" ${id} ${like} " == *' rhel '*) && "${major}" == "${BASH_REMATCH[2]}" ]]; then
             cpb_find PASS platform.os ok "${id} ${version} matches ${want} ($(cpb_get OS_NAME))"
-            return
+            return 0
         fi
     fi
     cpb_find FAIL platform.os incompatible "${id} ${version} (ID_LIKE: ${like:-none}) does not match the ${want} profile"
@@ -53,7 +53,7 @@ cpb_platform_arch() {
     want="$(cpb_get OS_ARCH)"
     if ! cpb_capture uname -m; then
         cpb_find FAIL platform.arch "${CPB_EV}" 'machine architecture cannot be determined'
-        return
+        return 0
     fi
     cpb_state platform.arch "${CPB_OUT}"
     if [[ "${CPB_OUT}" == "${want}" ]]; then
@@ -109,7 +109,7 @@ cpb_platform_selinux() {
     CPB_SELINUX_MODE=''
     if ! cpb_capture getenforce; then
         cpb_find UNVERIFIED platform.selinux "${CPB_EV}" 'SELinux mode unknown (getenforce)'
-        return
+        return 0
     fi
     case "${CPB_OUT}" in
     Disabled | Permissive | Enforcing)
@@ -134,17 +134,17 @@ cpb_platform_privileges() {
         else
             cpb_find FAIL privileges.euid unprivileged "euid ${CPB_EUID}: check needs root for complete evidence; what was readable without root was collected; privileges are never escalated"
         fi
-        return
+        return 0
     fi
     if ((EUID == 0)); then
         map="$(head -n1 /proc/self/uid_map 2>/dev/null | tr -s ' ' | sed 's/^ //')" || map=''
         if [[ "${map}" == '0 0 4294967295' ]]; then
             cpb_find PASS privileges.euid ok 'root'
-            return
+            return 0
         fi
         CPB_EUID=1 # root in a user namespace: treated as unprivileged
         cpb_find FAIL privileges.euid unprivileged "euid 0 inside a user namespace (uid_map: ${map:-unreadable}) is not host root"
-        return
+        return 0
     fi
     cpb_find FAIL privileges.euid unprivileged "euid ${EUID}: check needs root for complete evidence; what was readable without root was collected; privileges are never escalated"
 }

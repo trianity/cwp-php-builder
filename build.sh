@@ -47,6 +47,8 @@ source "${CPB_HOME}/lib/packages.sh"
 source "${CPB_HOME}/lib/integrity.sh"
 # shellcheck source=lib/deps.sh
 source "${CPB_HOME}/lib/deps.sh"
+# shellcheck source=lib/storage.sh
+source "${CPB_HOME}/lib/storage.sh"
 # shellcheck source=lib/check.sh
 source "${CPB_HOME}/lib/check.sh"
 

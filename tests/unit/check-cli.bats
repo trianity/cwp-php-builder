@@ -163,3 +163,15 @@ setup() {
     assert_success
     [[ "${output}" == "$(cat "${CPB_REPO_ROOT}/tests/fixtures/plan/el9-8.5.14.txt")" ]]
 }
+
+@test "check cli: an internal failure is reported as such, never as a preflight result" {
+    CPB_TEST_INTERNAL_FAULT=1 run_check
+    assert_failure 1
+    [[ "${stderr}" == *'internal error'*'not a preflight result'* ]]
+    refute_line --regexp '^result: '
+}
+
+@test "check cli: the test fault switch is ignored without a test root" {
+    CPB_TEST_INTERNAL_FAULT=1 run --separate-stderr "${BUILD_SH}" check 8.5.14
+    assert_line --regexp '^result: '
+}

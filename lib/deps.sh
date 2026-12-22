@@ -199,7 +199,7 @@ _cpb_deps_compiler() {
         if [[ "${CPB_EV}" == tool-missing ]]; then
             CPB_INC_EV=tool-missing
             cpb_find UNVERIFIED deps.compiler tool-missing 'no C compiler installed: built-in include search order unknown (gcc is a selected build package)'
-            return
+            return 0
         fi
     fi
     while IFS= read -r line; do
@@ -212,7 +212,7 @@ _cpb_deps_compiler() {
     if ((${#CPB_INC_ORDER[@]} == 0)); then
         CPB_INC_EV=malformed
         cpb_find UNVERIFIED deps.compiler malformed 'compiler include search order not found in gcc -E -Wp,-v output'
-        return
+        return 0
     fi
     CPB_INC_EV=ok
     cpb_state deps.compiler.include_order "${CPB_INC_ORDER[*]}"
@@ -248,7 +248,7 @@ _cpb_deps_linker() {
     if ((${#CPB_LINK_ORDER[@]} == 0)); then
         CPB_LINK_EV=tool-missing
         cpb_find UNVERIFIED deps.linker tool-missing 'no compiler or linker installed: link search order unknown'
-        return
+        return 0
     fi
     CPB_LINK_EV=ok
     cpb_state deps.linker.search_order "${CPB_LINK_ORDER[*]}"
@@ -421,7 +421,7 @@ _cpb_dep_one() {
     # phase 4: runtime (exposure through the global linker configuration)
     if [[ -z "${rtevr}" ]]; then
         cpb_find PENDING "deps.${rt}.runtime" pending "${rt} is not installed; runtime resolution is verified on the staged binary (P06)"
-        return
+        return 0
     fi
     cpb_capture rpm -ql -- "${rt}" || true
     for f in ${CPB_OUT}; do

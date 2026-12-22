@@ -27,9 +27,18 @@ cpb_check_plan() {
     cpb_state plan.source_sha256 "${CPB_SOURCE_SHA256}"
 }
 
+# _cpb_check_internal_error <line> <command>: an unexpected failure of the
+# implementation is never presented as a preflight result.
+_cpb_check_internal_error() {
+    trap - ERR
+    cpb_err "internal error in check (line $1: $2): this is not a preflight result; nothing was changed"
+    exit "${CPB_EXIT_USAGE}"
+}
+
 # cpb_check_run <workspace or empty>
 cpb_check_run() {
     local workspace="$1" lock code locked=0
+    trap '_cpb_check_internal_error "${LINENO}" "${BASH_COMMAND}"' ERR
     cpb_report_begin
     printf 'check: PHP %s for %s (read-only preflight; nothing is created, changed or deleted)\n' \
         "${CPB_TARGET_VERSION}" "${CPB_TARGET_OS}"
@@ -73,6 +82,8 @@ cpb_check_run() {
     cpb_platform_arch
     cpb_platform_resources
     cpb_platform_selinux
+    # test-only fault switch (needs --test-root, which root can never use)
+    [[ -z "${CPB_TEST_ROOT}" || "${CPB_TEST_INTERNAL_FAULT:-}" != 1 ]] || false
     cpb_section repositories
     cpb_packages_repositories
     cpb_section packages
@@ -82,6 +93,8 @@ cpb_check_run() {
     cpb_integrity_protected
     cpb_section dependencies
     cpb_deps_discover
+    cpb_section filesystems
+    cpb_storage_discover "${workspace}"
 
     cpb_section state
     cpb_state_render
@@ -99,6 +112,5 @@ cpb_check_run() {
         fi
         ;;
     esac
-    : "${workspace}"
     exit "${code}"
 }

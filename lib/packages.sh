@@ -105,20 +105,20 @@ _cpb_pkg_report_missing() {
     local -a ok=() elsewhere=()
     if [[ "${class}" == private-decision ]]; then
         cpb_find FAIL "packages.${name}" absent 'missing and unavailable: private-decision package without an approved source (plan blocker)'
-        return
+        return 0
     fi
     if ! cpb_is_root; then
         cpb_find UNVERIFIED "packages.${name}" unprivileged "missing; availability from ${repo} not verified without root (dnf is never run unprivileged)"
-        return
+        return 0
     fi
     case "${dnf_ok}" in
     tool-missing)
         cpb_find FAIL "packages.${name}" tool-missing 'missing; availability cannot be verified without dnf'
-        return
+        return 0
         ;;
     nocache)
         cpb_find FAIL "packages.${name}" insufficient "missing; availability unknown: no cached repository metadata (check never refreshes it; as the operator: dnf makecache, then check again)"
-        return
+        return 0
         ;;
     esac
     while IFS='|' read -r cname cevr carch crepo; do
@@ -134,7 +134,7 @@ _cpb_pkg_report_missing() {
         local extra=''
         ((${#elsewhere[@]} == 0)) || extra="; available only from ${elsewhere[*]}, which the profile does not list"
         cpb_find FAIL "packages.${name}" absent "missing and unavailable: no enabled profile repository provides it (expected from ${repo})${extra}"
-        return
+        return 0
     fi
     IFS='|' read -r cevr carch crepo <<<"${ok[0]}"
     if cpb_capture dnf -C -q --noplugins repoquery --available --requires -- "${name}"; then
@@ -145,7 +145,7 @@ _cpb_pkg_report_missing() {
             [[ -n "${CPB_PKG_INSTALLED_EVR[${rname}]:-}" ]] || continue
             if [[ "$(_cpb_evr_bare "${CPB_PKG_INSTALLED_EVR[${rname}]}")" != "$(_cpb_evr_bare "${rver}")" ]]; then
                 cpb_find FAIL "packages.${name}" incompatible "conflicting versions: ${name} ${cevr} from ${crepo} requires ${req}, but ${rname} $(_cpb_evr_bare "${CPB_PKG_INSTALLED_EVR[${rname}]}") is installed; installed packages are never replaced"
-                return
+                return 0
             fi
         done <<<"${CPB_OUT}"
     fi
@@ -169,7 +169,7 @@ cpb_packages_state() {
     if [[ "${CPB_EV}" == tool-missing || "${CPB_EV}" == denied || "${CPB_EV}" == timeout ]]; then
         cpb_find FAIL packages.rpm "$([[ "${CPB_EV}" == timeout ]] && echo insufficient || echo "${CPB_EV}")" \
             "the RPM database cannot be queried (${CPB_ERR%%$'\n'*}): no package state is known"
-        return
+        return 0
     fi
     while IFS= read -r line; do
         if [[ "${line}" =~ ^package\ ([^[:space:]]+)\ is\ not\ installed$ ]]; then
@@ -243,13 +243,13 @@ _cpb_pkg_report_installed() {
     if ((${#versions[@]} > 1)); then
         CPB_PKG_STATE[${name}]=conflicting
         cpb_find FAIL "packages.${name}" incompatible "conflicting versions installed: ${versions[*]}"
-        return
+        return 0
     fi
     arch="${first#* }"
     if [[ "${arch}" != "$(cpb_get OS_ARCH)" && "${arch}" != noarch ]]; then
         CPB_PKG_STATE[${name}]=incompatible
         cpb_find FAIL "packages.${name}" incompatible "installed but incompatible: architecture ${arch}, expected $(cpb_get OS_ARCH) or noarch"
-        return
+        return 0
     fi
     cpb_capture rpm -V -- "${name}" || true
     CPB_RPMV_OUT[${name}]="${CPB_OUT}" CPB_RPMV_EV[${name}]="${CPB_EV}"
@@ -260,7 +260,7 @@ _cpb_pkg_report_installed() {
     if [[ -n "${deps}" ]]; then
         CPB_PKG_STATE[${name}]=incompatible
         cpb_find FAIL "packages.${name}" incompatible "installed but incompatible: unsatisfied dependencies: ${deps}"
-        return
+        return 0
     fi
     cpb_find PASS "packages.${name}" present "installed and compatible (${first}); never reinstalled"
 }
