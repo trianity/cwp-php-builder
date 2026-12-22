@@ -111,7 +111,7 @@ check_host() {
     put var/lib/cwp-php-builder/lock
 
     # packages and repositories
-    mkdir -p "${ROOT}/data/rpm/installed" "${ROOT}/data/dnf"
+    mkdir -p "${ROOT}/data/rpm/installed" "${ROOT}/data/rpm/verify" "${ROOT}/data/dnf"
     put data/dnf/repolist 'appstream AlmaLinux 9 - AppStream' 'baseos AlmaLinux 9 - BaseOS' \
         'epel Extra Packages for Enterprise Linux 9'
     put data/dnf/available

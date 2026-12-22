@@ -43,6 +43,8 @@ source "${CPB_HOME}/lib/report.sh"
 source "${CPB_HOME}/lib/platform.sh"
 # shellcheck source=lib/packages.sh
 source "${CPB_HOME}/lib/packages.sh"
+# shellcheck source=lib/integrity.sh
+source "${CPB_HOME}/lib/integrity.sh"
 # shellcheck source=lib/check.sh
 source "${CPB_HOME}/lib/check.sh"
 

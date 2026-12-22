@@ -77,6 +77,9 @@ cpb_check_run() {
     cpb_packages_repositories
     cpb_section packages
     cpb_packages_state
+    cpb_section integrity
+    cpb_integrity_inputs
+    cpb_integrity_protected
 
     cpb_section state
     cpb_state_render

@@ -40,9 +40,12 @@ for n in "${names[@]}"; do
             rc=1
             continue
         fi
-        cat "${D}/rpm/verify/${n}" 2>/dev/null
+        # fixture files may carry "#" annotation lines, which rpm never prints
+        grep -v "^#" "${D}/rpm/verify/${n}" 2>/dev/null
         [[ -f "${D}/rpm/verify/${n}.rc" ]] && rc="$(<"${D}/rpm/verify/${n}.rc")"
-        [[ -s "${D}/rpm/verify/${n}" && ! -f "${D}/rpm/verify/${n}.rc" ]] && rc=1
+        if [[ ! -f "${D}/rpm/verify/${n}.rc" ]] && grep -q -v "^#" "${D}/rpm/verify/${n}" 2>/dev/null; then
+            rc=1
+        fi
         ;;
     list)
         if [[ ! -f "${D}/rpm/installed/${n}" ]]; then
