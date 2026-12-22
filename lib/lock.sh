@@ -14,10 +14,12 @@
 # - Safety, checked before the lock is opened: the state directory and the
 #   lock file are owned by root (CPB_LOCK_OWNER), not writable by group or
 #   others, not symbolic links, and of the right type; every directory
-#   above the state directory is owned by root or that owner and not
-#   writable by others (a sticky world-writable directory only above a
-#   component of that owner). After the flock, the device and inode of the
-#   held descriptor must be those of the path: one stable identity.
+#   above the state directory is a real directory (no symbolic link at
+#   all, P04-A2), owned by root or that owner and not writable by others (a
+#   sticky world-writable directory only above a component of that owner).
+#   After the flock, the device and inode of the held descriptor must be
+#   those of the path, and the whole chain is validated again with the
+#   state directory still the same directory: one stable identity.
 # - Outcomes (CPB_LOCK_STATE):
 #     held           the lock is held by this process
 #     busy           another process holds it (flock conflict status only)
@@ -78,22 +80,33 @@ _cpb_lock_stat() {
 # _cpb_lock_ancestors <dir>: every existing directory from / down to <dir>
 # is safe; sets the state and returns 1 otherwise.
 _cpb_lock_ancestors() {
-    local dir="$1" comp='' part sticky=0
+    local dir="$1" comp='' part sticky=0 hp
     local -a parts=()
     IFS=/ read -r -a parts <<<"${dir#/}"
     for part in / "${parts[@]}"; do
         [[ -n "${part}" ]] || continue
         if [[ "${part}" == / ]]; then comp=/; else comp="${comp%/}/${part}"; fi
+        hp="$(cpb_host_path "${comp}")"
+        if [[ ! -e "${hp}" && ! -L "${hp}" ]]; then
+            _cpb_lock_set unprovisioned "${comp} absent: lock not provisioned"
+            return 1
+        fi
         if ! _cpb_lock_stat "${comp}"; then
             _cpb_lock_set error "${comp}: ownership cannot be established (${LS_EV})"
             return 1
         fi
+        # P04-A2 (CR-P04-013): the path of the dedicated state directory
+        # consists of real directories only. A symbolic link is refused
+        # whoever owns it: its destination chain (relative or absolute,
+        # possibly dangling or through writable directories) is not the
+        # lexical path that was checked.
         if [[ "${LS_TYPE}" == 'symbolic link' ]]; then
-            if [[ "${LS_UID}" != 0 ]] || ((sticky)); then
-                _cpb_lock_set unsafe "${comp} is a symbolic link that another user can change"
-                return 1
-            fi
-            continue
+            _cpb_lock_set unsafe "${comp} is a symbolic link; the path of the state directory must consist of real directories"
+            return 1
+        fi
+        if [[ "${LS_TYPE}" != directory ]]; then
+            _cpb_lock_set unsafe "${comp} is not a directory (${LS_TYPE})"
+            return 1
         fi
         if [[ "${LS_UID}" != 0 && "${LS_UID}" != "${CPB_LOCK_OWNER}" ]]; then
             _cpb_lock_set unsafe "${comp} is not owned by root"
@@ -146,11 +159,33 @@ _cpb_lock_identity() {
     CPB_LOCK_ID="${path_id}"
 }
 
-# _cpb_lock_take <logical lock file>: open read-only, flock -n -x, verify
-# the descriptor identity.
+# _cpb_lock_dir_id <logical dir>: "dev:inode" of the state directory.
+_cpb_lock_dir_id() {
+    stat -c '%d:%i' -- "$(cpb_host_path "$1")" 2>/dev/null
+}
+
+# _cpb_lock_recheck <logical dir> <logical file> <dir id>: after the flock,
+# the whole chain is validated again and the state directory must still be
+# the same directory (no replacement during acquisition).
+_cpb_lock_recheck() {
+    local dir="$1" file="$2" id="$3" now
+    _cpb_lock_ancestors "${dir%/*}" || return 1
+    _cpb_lock_object "${dir}" directory 'state directory' || return 1
+    _cpb_lock_object "${file}" 'regular file' lock || return 1
+    now="$(_cpb_lock_dir_id "${dir}")" || now=''
+    if [[ -z "${id}" || "${now}" != "${id}" ]]; then
+        _cpb_lock_set unsafe "state directory ${dir} changed while the lock was taken"
+        return 1
+    fi
+}
+
+# _cpb_lock_take <logical lock file> <logical state dir>: open read-only,
+# flock -n -x, verify the descriptor identity, then validate the chain
+# again.
 _cpb_lock_take() {
-    local file="$1" host fd rc=0
+    local file="$1" dir="$2" host fd rc=0 dirid
     host="$(cpb_host_path "${file}")"
+    dirid="$(_cpb_lock_dir_id "${dir}")" || dirid=''
     if ! { exec {fd}<"${host}"; } 2>/dev/null; then
         if [[ -r "${host}" ]]; then
             _cpb_lock_set error "lock ${file} cannot be opened"
@@ -175,7 +210,14 @@ _cpb_lock_take() {
         _cpb_lock_set unsafe "lock ${file} changed while it was taken: the held descriptor is not the file at that path"
         return 1
     fi
+    # registered first, so the programs run by the recheck never inherit it
     CPB_LOCK_FD="${fd}"
+    if ! _cpb_lock_recheck "${dir}" "${file}" "${dirid}"; then
+        exec {fd}<&-
+        CPB_LOCK_FD='' CPB_LOCK_ID=''
+        CPB_LOCK_DETAIL+=' (found after the lock was taken; released)'
+        return 1
+    fi
     _cpb_lock_set held "exclusive lock ${file} held"
 }
 
@@ -201,7 +243,7 @@ cpb_lock_probe() {
         return 1
     fi
     _cpb_lock_object "${file}" 'regular file' lock || return 1
-    _cpb_lock_take "${file}"
+    _cpb_lock_take "${file}" "${dir}"
 }
 
 # cpb_lock_provision <state dir>: mutating operations only. Creates the
@@ -213,11 +255,11 @@ cpb_lock_provision() {
     file="$(cpb_lock_path "${dir}")"
     hd="$(cpb_host_path "${dir}")" hf="$(cpb_host_path "${file}")"
     CPB_LOCK_STATE='' CPB_LOCK_DETAIL='' CPB_LOCK_FD='' CPB_LOCK_ID=''
-    if [[ ! -d "$(cpb_host_path "${dir%/*}")" ]]; then
-        _cpb_lock_set unsafe "parent of ${dir} does not exist; it is never created"
+    if ! _cpb_lock_ancestors "${dir%/*}"; then
+        [[ "${CPB_LOCK_STATE}" != unprovisioned ]] ||
+            _cpb_lock_set unsafe "parent of ${dir} does not exist; it is never created"
         return 1
     fi
-    _cpb_lock_ancestors "${dir%/*}" || return 1
     if [[ ! -e "${hd}" && ! -L "${hd}" ]]; then
         # another process may create it at the same moment: validate after
         mkdir -m 0700 -- "${hd}" 2>/dev/null || [[ -d "${hd}" ]] || {
@@ -233,7 +275,7 @@ cpb_lock_provision() {
         }
     fi
     _cpb_lock_object "${file}" 'regular file' lock || return 1
-    _cpb_lock_take "${file}"
+    _cpb_lock_take "${file}" "${dir}"
 }
 
 # cpb_lock_require: guard for mutating code paths.

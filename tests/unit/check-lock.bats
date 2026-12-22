@@ -185,3 +185,22 @@ snapshot() {
     assert_success
     pkill -f "${ROOT}/bin/uname" || true
 }
+
+# P04-A2 (CR-P04-013): a root-owned /var/lib that is a symbolic link to a
+# directory others can write; the state directory and the lock behind it
+# are otherwise safe. Formerly a locked PASS.
+@test "lock check: a symbolic link ancestor fails the result, even to a safe-looking state directory" {
+    mkdir -p "${ROOT}/back"
+    mv "${STATE}" "${ROOT}/back/cwp-php-builder"
+    chmod 0777 "${ROOT}/back"
+    rm -rf "${ROOT}/var/lib"
+    ln -s /back "${ROOT}/var/lib"
+    failed_lock untrusted '/var/lib is a symbolic link; the path of the state directory must consist of real directories'
+    # control: the same tree at a real path passes
+    rm "${ROOT}/var/lib"
+    mkdir -p "${ROOT}/var/lib"
+    mv "${ROOT}/back/cwp-php-builder" "${STATE}"
+    run_check
+    assert_success
+    finding PASS lock.operation
+}
