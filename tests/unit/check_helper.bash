@@ -73,7 +73,7 @@ proc_process() {
 }
 
 # fake_php <path> <version line> [modules...]: an executable PHP for -v,
-# -n -m and --ini inside the fixture tree
+# -n -m and --ini (answered from <path>.ini) inside the fixture tree
 fake_php() {
     local path="$1" version="$2" modules
     shift 2
@@ -84,6 +84,7 @@ fake_php() {
 case "\$*" in
 -v) echo $(printf '%q' "${version}") ;;
 '-n -m') printf '%s\\n' '[PHP Modules]'${modules} '' '[Zend Modules]' ;;
+--ini) cat "\$0.ini" 2>/dev/null || exit 1 ;;
 *) exit 1 ;;
 esac
 FAKE

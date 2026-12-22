@@ -95,6 +95,8 @@ cpb_check_run() {
     cpb_deps_discover
     cpb_section filesystems
     cpb_storage_discover "${workspace}"
+    cpb_section cwp
+    cpb_cwp_discover
 
     cpb_section state
     cpb_state_render
