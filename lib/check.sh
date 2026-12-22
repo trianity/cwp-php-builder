@@ -80,6 +80,8 @@ cpb_check_run() {
     cpb_section integrity
     cpb_integrity_inputs
     cpb_integrity_protected
+    cpb_section dependencies
+    cpb_deps_discover
 
     cpb_section state
     cpb_state_render
