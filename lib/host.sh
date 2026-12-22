@@ -1,0 +1,201 @@
+# Host access for discovery: file paths, tools and trusted execution.
+# shellcheck shell=bash
+#
+# Every read of host state goes through this file, so that:
+# - production runs take programs from the trusted directories only
+#   (CPB_TRUSTED_PATH), never from an inherited PATH, run them with a clean
+#   environment, no stdin, a timeout and without the lock descriptor, and
+#   capture their output in memory (no temporary files);
+# - tests replace the host with a fixture tree. Test mode needs both the
+#   command-line option --test-root and CPB_TEST_ALLOW_TEST_ROOT=1, and is
+#   refused for a real EUID 0, so an inherited variable alone never enables
+#   it and a privileged production run never uses it. In test mode every
+#   host path is mapped into the fixture tree, every tool comes from
+#   <root>/bin only, and <root>/identity may simulate an EUID ("euid=0")
+#   for the decision logic. A simulated or namespaced root is never
+#   evidence of real host privileges.
+
+# shellcheck disable=SC2034 # CPB_EUID_SOURCE is read by the check report
+CPB_TEST_ROOT='' CPB_EUID='' CPB_EUID_SOURCE='' CPB_TOOL=''
+CPB_OUT='' CPB_ERR='' CPB_RC=0 CPB_EV='' CPB_TRUST_DETAIL=''
+readonly CPB_TOOL_NAME_RE="^[${CPB_ALNUM}_][${CPB_ALNUM}._+-]{0,63}\$"
+readonly CPB_DENIED_RE='[Pp]ermission denied|[Oo]peration not permitted|must be (run as )?root|[Aa]ccess denied|[Nn]ot authorized|requires? (superuser|root)'
+
+# cpb_host_init <test root or empty>
+cpb_host_init() {
+    local root="$1" line
+    CPB_TEST_ROOT='' CPB_EUID="${EUID}" CPB_EUID_SOURCE=real
+    [[ -n "${root}" ]] || return 0
+    if [[ "${CPB_TEST_ALLOW_TEST_ROOT:-}" != 1 ]]; then
+        cpb_err '--test-root is a test-only option (set CPB_TEST_ALLOW_TEST_ROOT=1 in tests)'
+        return 1
+    fi
+    if ((EUID == 0)); then
+        cpb_err '--test-root is refused for root'
+        return 1
+    fi
+    root="$(realpath -e -- "${root}" 2>/dev/null)" && [[ -d "${root}" ]] || {
+        cpb_err '--test-root: not a directory'
+        return 1
+    }
+    CPB_TEST_ROOT="${root}"
+    if [[ -f "${root}/identity" ]]; then
+        line="$(<"${root}/identity")"
+        [[ "${line}" =~ ^euid=([${CPB_DIGIT}]{1,10})$ ]] || {
+            cpb_err '--test-root: malformed identity file'
+            return 1
+        }
+        CPB_EUID="${BASH_REMATCH[1]}" CPB_EUID_SOURCE=simulated
+    fi
+}
+
+# cpb_host_path <absolute path>: where to read a host path.
+cpb_host_path() {
+    printf '%s%s\n' "${CPB_TEST_ROOT}" "$1"
+}
+
+# cpb_is_root: the (possibly simulated) effective user is root.
+cpb_is_root() {
+    [[ "${CPB_EUID}" == 0 ]]
+}
+
+# cpb_tool_find <name>: set CPB_TOOL to the program to run, or return 1.
+cpb_tool_find() {
+    local name="$1" dir mode owner
+    local -a dirs
+    CPB_TOOL=''
+    [[ "${name}" =~ ${CPB_TOOL_NAME_RE} ]] || return 1
+    if [[ -n "${CPB_TEST_ROOT}" ]]; then
+        dirs=("${CPB_TEST_ROOT}/bin")
+    else
+        IFS=: read -r -a dirs <<<"${CPB_TRUSTED_PATH}"
+    fi
+    for dir in "${dirs[@]}"; do
+        [[ -f "${dir}/${name}" && -x "${dir}/${name}" ]] || continue
+        if [[ -z "${CPB_TEST_ROOT}" ]] && ((EUID == 0)); then
+            # As root, run only root-owned programs that nobody else can change.
+            read -r owner mode < <(stat -L -c '%u %a' -- "${dir}/${name}") || continue
+            [[ "${owner}" == 0 ]] || continue
+            ((8#${mode} & 8#022)) && continue
+        fi
+        CPB_TOOL="${dir}/${name}"
+        return 0
+    done
+    return 1
+}
+
+# _cpb_run_clean <program> <args...>: clean environment, no stdin, timeout,
+# lock descriptor closed.
+_cpb_run_clean() {
+    local -a cmd=(timeout --kill-after=2 "${CPB_TOOL_TIMEOUT:-60}"
+        env -i "PATH=${CPB_TRUSTED_PATH}" LC_ALL=C HOME=/ TERM=dumb "$@")
+    if [[ -n "${CPB_LOCK_FD:-}" ]]; then
+        "${cmd[@]}" </dev/null {CPB_LOCK_FD}<&-
+    else
+        "${cmd[@]}" </dev/null
+    fi
+}
+
+# _cpb_capture_program <program> <args...>: run and set CPB_OUT, CPB_ERR,
+# CPB_RC and CPB_EV (ok, failed, denied, timeout). stderr is complete before
+# the separator, so the streams are split without a temporary file.
+_cpb_capture_program() {
+    local sep="--cpb-capture-${RANDOM}${RANDOM}${RANDOM}--" all rest
+    all="$({
+        o="$(_cpb_run_clean "$@" 2>&3)"
+        r=$?
+        printf '\n%s\n%s\n%d' "${sep}" "${o}" "${r}"
+    } 3>&1)"
+    CPB_ERR="${all%%$'\n'"${sep}"$'\n'*}"
+    CPB_ERR="${CPB_ERR%$'\n'}"
+    rest="${all#*$'\n'"${sep}"$'\n'}"
+    CPB_RC="${rest##*$'\n'}"
+    CPB_OUT="${rest%$'\n'*}"
+    if ((CPB_RC == 0)); then
+        CPB_EV=ok
+    elif ((CPB_RC == 124 || CPB_RC == 137)); then
+        CPB_EV='timeout'
+    elif [[ "${CPB_ERR}${CPB_OUT}" =~ ${CPB_DENIED_RE} ]]; then
+        CPB_EV=denied
+    else
+        CPB_EV=failed
+    fi
+    ((CPB_RC == 0))
+}
+
+# cpb_capture <tool> <args...>: run a discovery tool. A missing tool sets
+# CPB_EV=tool-missing and CPB_RC=127.
+cpb_capture() {
+    local name="$1"
+    shift
+    if ! cpb_tool_find "${name}"; then
+        CPB_OUT='' CPB_ERR="${name}: not available" CPB_RC=127 CPB_EV=tool-missing
+        return 1
+    fi
+    _cpb_capture_program "${CPB_TOOL}" "$@"
+}
+
+# cpb_trusted_exec <absolute path> <args...>: run a host program found by
+# discovery (for example a PHP binary for its -v output) only if the path is
+# canonical and every component, the program included, is owned by root and
+# not writable by group or others. Otherwise set CPB_TRUST_DETAIL, print it
+# to stderr and return 1 without running anything.
+cpb_trusted_exec() {
+    local path="$1" comp='' part owner mode type
+    shift
+    CPB_TRUST_DETAIL=''
+    if [[ "${path}" != /* || "${path}" == *//* || "/${path}/" == */./* || "/${path}/" == */../* ]]; then
+        CPB_TRUST_DETAIL="${path}: not a canonical absolute path"
+    else
+        local -a parts
+        IFS=/ read -r -a parts <<<"${path#/}"
+        for part in / "${parts[@]}"; do
+            if [[ "${part}" == / ]]; then comp=/; else comp="${comp%/}/${part}"; fi
+            if ! cpb_capture stat -c '%u|%a|%F' -- "${comp}"; then
+                CPB_TRUST_DETAIL="${comp}: ownership cannot be established (${CPB_EV})"
+                break
+            fi
+            IFS='|' read -r owner mode type <<<"${CPB_OUT}"
+            if [[ ! "${owner}" =~ ^[${CPB_DIGIT}]+$ || ! "${mode}" =~ ^[0-7]{3,4}$ ]]; then
+                CPB_TRUST_DETAIL="${comp}: malformed stat output"
+            elif [[ "${type}" == 'symbolic link' ]]; then
+                CPB_TRUST_DETAIL="${comp}: symbolic link in the path"
+            elif [[ "${owner}" != 0 ]]; then
+                CPB_TRUST_DETAIL="${comp}: not owned by root"
+            elif ((8#${mode} & 8#022)); then
+                CPB_TRUST_DETAIL="${comp} is writable by group or others"
+            fi
+            [[ -z "${CPB_TRUST_DETAIL}" ]] || break
+        done
+        if [[ -z "${CPB_TRUST_DETAIL}" && "${type}" != 'regular file' ]]; then
+            CPB_TRUST_DETAIL="${path}: not a regular file"
+        fi
+    fi
+    if [[ -n "${CPB_TRUST_DETAIL}" ]]; then
+        printf 'untrusted executable: %s\n' "${CPB_TRUST_DETAIL}" >&2
+        CPB_OUT='' CPB_ERR="${CPB_TRUST_DETAIL}" CPB_RC=126 CPB_EV=untrusted
+        return 1
+    fi
+    _cpb_capture_program "$(cpb_host_path "${path}")" "$@"
+}
+
+# cpb_read_file <absolute host path>: set CPB_OUT to the content and CPB_EV
+# to ok, absent, denied or malformed (not a regular file).
+cpb_read_file() {
+    local f
+    f="$(cpb_host_path "$1")"
+    CPB_OUT='' CPB_RC=0
+    if [[ ! -e "${f}" && ! -L "${f}" ]]; then
+        if [[ -x "$(cpb_host_path "$(dirname -- "$1")")" ]]; then CPB_EV=absent; else CPB_EV=denied; fi
+        return 1
+    fi
+    if [[ ! -f "${f}" ]]; then
+        CPB_EV=malformed
+        return 1
+    fi
+    if [[ ! -r "${f}" ]] || ! CPB_OUT="$(<"${f}")" 2>/dev/null; then
+        CPB_EV=denied CPB_OUT=''
+        return 1
+    fi
+    CPB_EV=ok
+}
