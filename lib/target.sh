@@ -220,6 +220,11 @@ _cpb_recovery_trees() {
     for d in "$(cpb_host_path "${dir}")/${base}".{new,prev,failed}-*; do
         [[ -d "${d}" ]] || continue
         name="${d##*/}" id="${name#*-}"
+        if [[ ! "${name}" =~ ${CPB_JOURNAL_NAME_RE} ]]; then
+            # counted under a fixed ID, never dropped (CR-P04-005)
+            cpb_find WARN recovery.tree malformed "a tree next to ${prefix} has an unusual name ($(cpb_sanitize "${name}")): kept for the operator, never activated"
+            continue
+        fi
         case "${name}" in
         "${base}.new-"*)
             CPB_TREES_NEW+=("${name}")

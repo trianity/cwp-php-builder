@@ -134,13 +134,17 @@ _cpb_cwp_maps() {
         seen[${path}]=1
         MAPS_COUNT=$((MAPS_COUNT + 1))
         CPB_PANEL_LIBS+=("${path}")
-        cpb_state "panel.${unit}.map:${path##*/}" "${path} inode ${inode}"
+        if [[ "${path##*/}" =~ ${CPB_ID_PART_RE} ]]; then
+            cpb_state "panel.${unit}.map:${path##*/}" "${path} inode ${inode}"
+        else
+            anomalies+=("a mapped library with an unusual name: $(cpb_sanitize "${path}")")
+        fi
     done <<<"${CPB_OUT}"
 }
 
 # _cpb_cwp_services: panel services and any other FPM service.
 _cpb_cwp_services() {
-    local line unit exe target found=0
+    local line unit exe target found=0 odd=0 oddfpm=0
     local -A listed=()
     if ! cpb_capture systemctl list-units --type=service --all --plain --no-legend --no-pager; then
         cpb_find UNVERIFIED cwp.services "${CPB_EV}" "service units cannot be listed ($(cpb_obs_detail)): panel and other FPM services unverified"
@@ -148,8 +152,20 @@ _cpb_cwp_services() {
     fi
     while IFS= read -r line; do
         unit="${line%% *}"
-        [[ "${unit}" == *.service ]] && listed[${unit}]=1
+        [[ "${unit}" == *.service ]] || continue
+        # a name becomes part of a finding ID and an array key only when
+        # it is a valid unit name (CR-P04-005); others are counted, never
+        # silently dropped
+        if [[ "${unit}" =~ ^[${CPB_ALNUM}][${CPB_ALNUM}:_.@-]{0,100}\.service$ ]]; then
+            listed[${unit}]=1
+        else
+            odd=$((odd + 1))
+            [[ "${unit,,}" != *fpm* ]] || oddfpm=$((oddfpm + 1))
+        fi
     done <<<"${CPB_OUT}"
+    if ((odd > 0)); then
+        cpb_find WARN cwp.services malformed "${odd} service names in the unit list are not valid unit names (${oddfpm} of them look like FPM services): not inventoried, never managed by the builder"
+    fi
     for unit in "${CPB_PANEL_UNITS[@]}"; do
         [[ -n "${listed[${unit}]+set}" ]] || continue
         found=$((found + 1))
@@ -347,6 +363,10 @@ _cpb_cwp_php() {
         return 0
     fi
     for php in "${found[@]}"; do
+        if [[ ! "${php}" =~ ${CPB_ID_PART_RE} ]]; then
+            cpb_find WARN cwp.php malformed "a global PHP resolves to a path with unusual characters ($(cpb_sanitize "${php}")): not inspected; never managed by the builder"
+            continue
+        fi
         _cpb_cwp_php_one "${php}"
     done
 }

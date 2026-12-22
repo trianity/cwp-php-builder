@@ -257,8 +257,12 @@ _cpb_fs_account() {
         CPB_DEV_ROLES[${dev}]='' CPB_DEV_SOURCE[${dev}]="$4" CPB_DEV_OPTS[${dev}]="$5"
         if cpb_capture df -B1 --output=size,avail,itotal,iavail -- "${nearest}"; then
             line="$(sed -n 2p <<<"${CPB_OUT}")"
-            if [[ "${line}" =~ ^[[:space:]]*([${CPB_DIGIT}]+)[[:space:]]+([${CPB_DIGIT}]+)[[:space:]]+([${CPB_DIGIT}]+|-)[[:space:]]+([${CPB_DIGIT}]+|-)[[:space:]]*$ ]]; then
-                CPB_DEV_AVAIL[${dev}]="${BASH_REMATCH[2]}" CPB_DEV_IAVAIL[${dev}]="${BASH_REMATCH[4]}" CPB_DEV_EV[${dev}]=ok
+            # at most 18 digits (no overflow), always decimal: a leading
+            # zero is never octal (CR-P04-005)
+            if [[ "${line}" =~ ^[[:space:]]*([${CPB_DIGIT}]{1,18})[[:space:]]+([${CPB_DIGIT}]{1,18})[[:space:]]+([${CPB_DIGIT}]{1,18}|-)[[:space:]]+([${CPB_DIGIT}]{1,18}|-)[[:space:]]*$ ]]; then
+                CPB_DEV_AVAIL[${dev}]="$((10#${BASH_REMATCH[2]}))" CPB_DEV_IAVAIL[${dev}]=-
+                [[ "${BASH_REMATCH[4]}" == - ]] || CPB_DEV_IAVAIL[${dev}]="$((10#${BASH_REMATCH[4]}))"
+                CPB_DEV_EV[${dev}]=ok
             else
                 CPB_DEV_EV[${dev}]=malformed
             fi
@@ -343,10 +347,12 @@ _cpb_fs_quota() {
                 continue
             fi
             for f in 1 2 3; do fields[f]="${fields[f]%\*}"; done
-            if [[ ! "${fields[1]}" =~ ^[${CPB_DIGIT}]+$ || ! "${fields[2]}" =~ ^[${CPB_DIGIT}]+$ || ! "${fields[3]}" =~ ^[${CPB_DIGIT}]+$ ]]; then
+            if [[ ! "${fields[1]}" =~ ^[${CPB_DIGIT}]{1,18}$ || ! "${fields[2]}" =~ ^[${CPB_DIGIT}]{1,18}$ || ! "${fields[3]}" =~ ^[${CPB_DIGIT}]{1,18}$ ]]; then
                 malformed=$((malformed + 1))
                 continue
             fi
+            # decimal, whatever leading zeros they have (CR-P04-005)
+            for f in 1 2 3; do fields[f]="$((10#${fields[f]}))"; done
             local used="${fields[1]}" soft="${fields[2]}" hard="${fields[3]}" limit
             limit="${hard}"
             if [[ "${soft}" =~ ^[${CPB_DIGIT}]+$ ]] && ((soft > 0)) && { ((limit == 0)) || ((soft < limit)); }; then limit="${soft}"; fi

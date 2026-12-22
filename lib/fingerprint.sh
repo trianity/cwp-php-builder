@@ -20,7 +20,11 @@ _cpb_fp_hash() {
     local -a present=()
     local -A got=()
     for path in "$@"; do
-        if [[ -e "$(cpb_host_path "${path}")" ]]; then present+=("${path}"); else cpb_state "env.${prefix}:${path}" absent; fi
+        if [[ ! "${path}" =~ ${CPB_ID_PART_RE} ]]; then
+            # never a state key; the fingerprint is incomplete (CR-P04-005)
+            CPB_FP_UNVERIFIED=$((CPB_FP_UNVERIFIED + 1))
+            cpb_state "env.${prefix}" "a path with unusual characters, not fingerprinted"
+        elif [[ -e "$(cpb_host_path "${path}")" ]]; then present+=("${path}"); else cpb_state "env.${prefix}:${path}" absent; fi
     done
     ((${#present[@]} > 0)) || return 0
     cpb_capture sha256sum -- "${present[@]}" || true
@@ -42,6 +46,7 @@ _cpb_fp_hash() {
 # _cpb_fp_unit <unit>: fragment and drop-ins of a loaded unit.
 _cpb_fp_unit() {
     local unit="$1" line frag='' drops='' d h
+    local -a list=()
     cpb_capture systemctl show -p LoadState,FragmentPath,DropInPaths -- "${unit}" || return 0
     [[ "${CPB_OUT}" != *LoadState=not-found* ]] || return 0
     while IFS= read -r line; do
@@ -54,8 +59,14 @@ _cpb_fp_unit() {
         h="$(_cpb_fp_one "${frag}")"
         cpb_state "env.unit:${unit}.fragment" "${frag} ${h}"
     fi
-    for d in ${drops}; do
-        cpb_state "env.unit:${unit}.dropin:${d}" "$(_cpb_fp_one "${d}")"
+    # split on blanks only, never glob-expanded (CR-P04-005)
+    read -r -a list <<<"${drops}"
+    for d in "${list[@]}"; do
+        if [[ "${d}" =~ ${CPB_ID_PART_RE} ]]; then
+            cpb_state "env.unit:${unit}.dropin:${d}" "$(_cpb_fp_one "${d}")"
+        else
+            cpb_state "env.unit:${unit}.dropin" "unusual name, not fingerprinted"
+        fi
     done
 }
 

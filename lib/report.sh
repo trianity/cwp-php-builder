@@ -46,6 +46,11 @@ readonly -a CPB_STATUSES=(PASS FAIL WARN INFO UNVERIFIED PENDING MANUAL)
 readonly CPB_EVIDENCE_RE='^(ok|present|absent|denied|tool-missing|failed|timeout|malformed|insufficient|incompatible|pending|unprivileged|untrusted|-)$'
 readonly CPB_FINDING_ID_RE="^[${CPB_ALNUM}][${CPB_ALNUM}._+:@/-]{0,127}\$"
 readonly CPB_STATE_KEY_RE="^[${CPB_LOWER}${CPB_DIGIT}][${CPB_ALNUM}._+:@/-]{0,159}\$"
+# A value from the host may become part of a finding ID or state key only
+# when it matches this (CR-P04-005); otherwise the caller reports it under
+# a fixed ID, so a strange name is never an internal error.
+# shellcheck disable=SC2034 # used by cwp.sh, fingerprint.sh and target.sh
+readonly CPB_ID_PART_RE="^[${CPB_ALNUM}/][${CPB_ALNUM}._+:@/-]{0,99}\$"
 
 # pattern|level|basis (architecture, AC); first match wins
 readonly -a CPB_REQUIREMENTS=(

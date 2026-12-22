@@ -72,8 +72,9 @@ cpb_platform_resources() {
     local line avail_kb='' total_kb='' avail_mib cpus='' jobs
     if cpb_read_file /proc/meminfo; then
         while IFS= read -r line; do
-            [[ "${line}" =~ ^MemAvailable:[[:space:]]+([${CPB_DIGIT}]+)[[:space:]]kB$ ]] && avail_kb="${BASH_REMATCH[1]}"
-            [[ "${line}" =~ ^MemTotal:[[:space:]]+([${CPB_DIGIT}]+)[[:space:]]kB$ ]] && total_kb="${BASH_REMATCH[1]}"
+            # decimal, whatever leading zeros it has (CR-P04-005)
+            [[ "${line}" =~ ^MemAvailable:[[:space:]]+([${CPB_DIGIT}]{1,15})[[:space:]]kB$ ]] && avail_kb="$((10#${BASH_REMATCH[1]}))"
+            [[ "${line}" =~ ^MemTotal:[[:space:]]+([${CPB_DIGIT}]{1,15})[[:space:]]kB$ ]] && total_kb="$((10#${BASH_REMATCH[1]}))"
         done <<<"${CPB_OUT}"
         if [[ -z "${avail_kb}" ]]; then
             cpb_find FAIL platform.memory malformed '/proc/meminfo has no MemAvailable value'
@@ -81,8 +82,8 @@ cpb_platform_resources() {
     else
         cpb_find FAIL platform.memory "${CPB_EV}" '/proc/meminfo cannot be read'
     fi
-    if cpb_capture nproc && [[ "${CPB_OUT}" =~ ^[${CPB_DIGIT}]{1,5}$ ]] && ((CPB_OUT > 0)); then
-        cpus="${CPB_OUT}"
+    if cpb_capture nproc && [[ "${CPB_OUT}" =~ ^[${CPB_DIGIT}]{1,5}$ ]] && ((10#${CPB_OUT} > 0)); then
+        cpus="$((10#${CPB_OUT}))"
         cpb_state platform.cpus "${cpus}" volatile
     else
         local detail
