@@ -4,8 +4,9 @@
 # Contract (architecture §6, AC-35): every line is
 #   <UTC time, ISO 8601, seconds> <DEBUG|INFO|WARN|ERROR> <phase> <message>
 # on a single line, with control characters escaped and credentials
-# redacted. External command output goes to the log file only; on failure
-# its last 40 lines are echoed to stderr.
+# redacted. External command output goes to the log file only, through the
+# same filter before it is written; on failure its last 40 (filtered) lines
+# are echoed to stderr.
 #
 # A persistent log file is opened only by authorized mutating operations,
 # after they hold the operation lock (lib/lock.sh). The read-only check
@@ -14,9 +15,6 @@
 CPB_LOG_FILE=''
 readonly CPB_LOG_TAIL_LINES=40
 readonly CPB_LOG_PHASE_RE="^[${CPB_LOWER}${CPB_DIGIT}_-]{1,32}\$"
-# Keys whose values are never written: key=value, key: value, key="a b".
-readonly CPB_LOG_SECRET_RE='(^|[^[:alnum:]_])([[:alnum:]_]*(password|passwd|token|secret|api_key|apikey|credential)[[:alnum:]_]*)([=:][[:space:]]*)("[^"]*"|[^[:space:]]+)'
-
 # cpb_run_id: <UTC yyyymmddThhmmssZ>-<pid>-<8 hex>
 cpb_run_id() {
     local stamp hex
@@ -25,21 +23,30 @@ cpb_run_id() {
     printf '%s-%s-%s\n' "${stamp}" "$$" "${hex}"
 }
 
-# _cpb_log_sanitize <text>: one line, escaped controls, redacted secrets.
+# _cpb_log_sanitize <text>: one line, escaped controls, redacted secrets
+# (cpb_sanitize in lib/util.sh, which documents the supported forms).
 _cpb_log_sanitize() {
-    local text="$1" out='' rest
-    text="${text//\\/\\\\}"
-    text="${text//$'\n'/\\n}"
-    text="${text//$'\r'/\\r}"
-    text="${text//$'\t'/\\t}"
-    text="${text//[[:cntrl:]]/?}"
-    rest="${text}"
-    while [[ "${rest}" =~ ${CPB_LOG_SECRET_RE} ]]; do
-        local whole="${BASH_REMATCH[0]}" lead="${BASH_REMATCH[1]}" key="${BASH_REMATCH[2]}" sep="${BASH_REMATCH[4]}"
-        out+="${rest%%"${whole}"*}${lead}${key}${sep%%[[:space:]]*}<redacted>"
-        rest="${rest#*"${whole}"}"
+    cpb_sanitize "$1"
+}
+
+# _cpb_log_filter: copy stdin to stdout line by line, sanitized; lines of a
+# private key block are dropped up to its END line. A last line without a
+# newline is kept.
+_cpb_log_filter() {
+    local line clean inkey=0
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        if ((inkey == 1)); then
+            [[ "${line}" =~ -----END\ [A-Z0-9\ ]*PRIVATE\ KEY----- ]] && inkey=0
+            continue
+        fi
+        if [[ "${line}" =~ ${CPB_SECRET_PEM_RE} ]]; then
+            printf '%s\n' '<redacted private key>'
+            [[ "${line}" =~ -----END\ [A-Z0-9\ ]*PRIVATE\ KEY----- ]] || inkey=1
+            continue
+        fi
+        cpb_sanitize_to clean "${line}"
+        printf '%s\n' "${clean}"
     done
-    printf '%s' "${out}${rest}"
 }
 
 # cpb_log_line <level> <phase> <message...>: print one formatted line.
@@ -80,15 +87,23 @@ cpb_log() {
     fi
 }
 
-# cpb_log_run <phase> <command...>: run a command with its output in the log
-# file only; on failure echo the last lines to stderr. Returns its status.
+# cpb_log_run <phase> <command...>: run a command with both output streams
+# sanitized into the log file only; on failure echo the last lines to
+# stderr. Returns the command's status (or 1 if only the log write
+# failed), also under errexit and pipefail.
 cpb_log_run() {
     local phase="$1" rc=0 start
+    local -a st=()
     shift
     [[ -n "${CPB_LOG_FILE}" ]] || return 2
     cpb_log_line INFO "${phase}" "run: $*" >>"${CPB_LOG_FILE}"
     start="$(wc -l <"${CPB_LOG_FILE}")"
-    "$@" >>"${CPB_LOG_FILE}" 2>&1 || rc=$?
+    {
+        "$@" 2>&1 | _cpb_log_filter >>"${CPB_LOG_FILE}"
+        st=("${PIPESTATUS[@]}")
+    } || true
+    rc="${st[0]:-1}"
+    if ((rc == 0 && ${st[1]:-1} != 0)); then rc=1; fi
     if ((rc != 0)); then
         cpb_log ERROR "${phase}" "command failed with status ${rc}: $1; last ${CPB_LOG_TAIL_LINES} lines of its output:" >/dev/null
         tail -n +"$((start + 1))" -- "${CPB_LOG_FILE}" | grep -v -E '^[0-9]{4}-.*Z (DEBUG|INFO|WARN|ERROR) ' |
