@@ -175,3 +175,30 @@ setup() {
     CPB_TEST_INTERNAL_FAULT=1 run --separate-stderr "${BUILD_SH}" check 8.5.14
     assert_line --regexp '^result: '
 }
+
+@test "check cli: a busy lock (6) takes precedence over manual recovery (10)" {
+    put var/lib/cwp-php-builder/journal/op-1 'operation=activate' 'state=stopped'
+    local lock="${ROOT}/var/lib/cwp-php-builder/lock" ready="${BATS_TEST_TMPDIR}/held"
+    bash -c 'exec 9<"$1" && flock -x 9 && touch "$2" && exec sleep 60' _ "${lock}" "${ready}" >/dev/null 2>&1 3>&- &
+    local holder=$! _
+    for _ in $(seq 1 100); do
+        [[ -e "${ready}" ]] && break
+        sleep 0.05
+    done
+    run_check
+    kill "${holder}"
+    wait "${holder}" 2>/dev/null || true
+    assert_failure 6
+    refute_line --partial 'recovery.journal'
+}
+
+@test "check cli: an invalid profile is a profile error (exit 8) before any discovery" {
+    local profiles="${BATS_TEST_TMPDIR}/profiles"
+    cp -R "${CHECK_PROFILES}" "${profiles}"
+    echo 'PHP_UNKNOWN_KEY=1' >>"${profiles}/php/8.5.sh"
+    CPB_TEST_ALLOW_TEST_ROOT=1 CPB_TEST_ALLOW_PROFILE_DIR=1 run --separate-stderr \
+        "${BUILD_SH}" --profile-dir "${profiles}" --test-root "${ROOT}" check 8.5.14
+    assert_failure 8
+    [[ "${output}" != *'[lock]'* ]]
+    [[ "${stderr}" == *"unknown key 'PHP_UNKNOWN_KEY'"* ]]
+}
