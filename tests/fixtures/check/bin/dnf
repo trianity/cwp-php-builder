@@ -5,8 +5,13 @@
 #   data/dnf/available        lines "name|evr|arch|repoid"
 #   data/dnf/requires/<name>  requirement lines of an available package
 #   data/dnf/calls            every call is appended here (tests check flags)
+# Side effects of EL9 dnf 4 even with -C, simulated in the fixture tree:
+# its three log files and the cache metadata lock.
 source "$(dirname "$0")/_common.sh"
+mkdir -p "${D}/dnf" "${R}/var/log" "${R}/var/cache/dnf"
 printf '%s\n' "$*" >>"${D}/dnf/calls"
+touch "${R}/var/log/dnf.log" "${R}/var/log/dnf.librepo.log" "${R}/var/log/dnf.rpm.log"
+printf '%s\n' "$$" >"${R}/var/cache/dnf/metadata_lock.pid"
 [[ " $* " == *' -C '* ]] || { echo 'fake dnf: refusing a call without -C' >&2 && exit 98; }
 if [[ -f "${D}/dnf/nocache" ]]; then
     echo "Error: Cache-only enabled but no cache for 'baseos'" >&2

@@ -65,6 +65,7 @@ cpb_check_run() {
     local workspace="$1" code locked=0
     trap '_cpb_check_internal_error "${LINENO}" "${BASH_COMMAND}"' ERR
     trap _cpb_check_exit_guard EXIT
+    cpb_discovery_passive
     cpb_report_begin
     printf 'check: PHP %s for %s (read-only preflight; nothing is created, changed or deleted)\n' \
         "${CPB_TARGET_VERSION}" "${CPB_TARGET_OS}"

@@ -78,10 +78,13 @@ move_panel() {
     [[ "$(finding_line cwp.panel:cwp-phpfpm.service)" == 'UNVERIFIED '*'[denied]'* ]]
 }
 
+# Contract migration (CR-P04-001): no panel binary is executed at all;
+# the version comes from the panel build's php-config.
 @test "cwp: a panel binary in a directory others can write is never executed" {
     put data/stat '/usr/local/cwp/php71/sbin|0|0|777|directory|-'
     run_check
-    [[ "$(finding_line cwp.panel:cwp-phpfpm.service)" == 'UNVERIFIED '*'[untrusted]'*'not executed'* ]]
+    [[ ! -e "${ROOT}/data/sentinel/php" ]]
+    [[ "$(finding_line cwp.panel:cwp-phpfpm.service)" == *'PHP 8.3.30 (php-config)'* ]]
 }
 
 @test "cwp: a mapped library that was deleted or replaced is an anomaly" {
@@ -166,7 +169,11 @@ move_panel() {
     put etc/monit.d/php-fpm85 'check process php-fpm85 matching "/opt/alt/php-fpm85/usr/etc/php-fpm.conf"'
     put data/monit/summary "Process 'php-fpm85' OK"
     run_check
-    [[ "$(finding_line cwp.monit)" == *'configured: yes (/etc/monit.d/php-fpm85)'*'monitored: yes'* ]]
+    # contract migration (CR-P04-001): "monit summary" may create the Monit
+    # id file, so check runs no monit command; the configuration is still
+    # recognized, monitoring is not verified (an optional diagnostic)
+    [[ "$(finding_line cwp.monit)" == *'configured: yes (/etc/monit.d/php-fpm85)'*'monitored: not verified (check runs no monit command)'* ]]
+    [[ ! -e "${ROOT}/.monit.id" ]]
 }
 
 @test "cwp: an installed but inactive Monit is not active" {
@@ -204,8 +211,13 @@ move_panel() {
     [[ "$(finding_line cwp.csf)" == 'INFO '*'[absent]'*'not installed'* ]]
 }
 
-@test "cwp: the global PHP inventory classifies built-in modules from the binary" {
+# Contract migration (CR-P04-001): the binary is never executed, so its
+# built-in modules ("-n -m") are pending for the build phase's isolated
+# probe, and the scan directory comes from php-config instead of --ini.
+# Duplicate extension directives are still found from the files.
+@test "cwp: the global PHP inventory reads its version and scan directory passively" {
     fake_php /usr/local/bin/php 'PHP 8.3.30 (cli) (built: Dec  1 2026)' Core date mbstring sodium
+    php_config /usr/local 8.3.30 /usr/local/php/php.d
     ln -s /usr/local/bin/php "${ROOT}/usr/bin/php" 2>/dev/null || { mkdir -p "${ROOT}/usr/bin" && ln -s /usr/local/bin/php "${ROOT}/usr/bin/php"; }
     put usr/local/bin/php.ini 'Configuration File (php.ini) Path: /usr/local/php' \
         'Loaded Configuration File:         /usr/local/php/php.ini' \
@@ -216,9 +228,10 @@ move_panel() {
     run_check
     local line
     line="$(finding_line cwp.php:/usr/local/bin/php)"
-    [[ "${line}" == 'WARN '*'PHP 8.3.30'*'4 built-in'* ]]
-    [[ "${line}" == *'sodium is built in but loaded again'* ]]
+    [[ "${line}" == 'WARN '*'PHP 8.3.30 (php-config)'*'scan directory /usr/local/php/php.d'* ]]
+    [[ "${line}" == *'built-in modules pending'* ]]
     [[ "${line}" == *'imagick loaded twice'* ]]
+    [[ ! -e "${ROOT}/data/sentinel/php" ]]
     [[ "${line}" == *'never copied'* ]]
 }
 

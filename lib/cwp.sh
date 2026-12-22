@@ -97,17 +97,14 @@ _cpb_cwp_panel() {
         cpb_state "panel.${unit}.exe_sha256" "sha256:${CPB_OUT%% *}"
     fi
     _cpb_cwp_maps "${unit}" "${pid}"
-    if [[ -z "${deleted}" ]]; then
-        if cpb_trusted_exec "${exe}" -v; then
-            [[ "${CPB_OUT}" =~ ^PHP\ ([${CPB_DIGIT}]+\.[${CPB_DIGIT}]+\.[${CPB_DIGIT}]+) ]] && version="PHP ${BASH_REMATCH[1]}"
-            [[ -n "${version}" ]] || anomalies+=("unexpected -v output")
-        elif [[ "${CPB_EV}" == untrusted ]]; then
-            status=UNVERIFIED ev=untrusted version="version not read: ${CPB_TRUST_DETAIL}; not executed"
-        else
-            status=UNVERIFIED ev="${CPB_EV}" version="version not read (${CPB_EV})"
-        fi
+    # passive: the build's php-config beside the executable; the running
+    # binary is never executed (CR-P04-001)
+    if cpb_php_build_info "${exe}"; then
+        version="PHP ${PB_VERSION} (${PB_SOURCE})"
+    else
+        version="version not established passively (${PB_EV}; check executes no program)"
     fi
-    [[ -z "${version}" || "${version}" != PHP* ]] || cpb_state "panel.${unit}.version" "${version}"
+    [[ -z "${PB_VERSION}" ]] || cpb_state "panel.${unit}.version" "PHP ${PB_VERSION}"
     if ((${#anomalies[@]} > 0)) && [[ "${status}" == PASS ]]; then
         status=WARN ev=incompatible
     fi
@@ -257,10 +254,10 @@ _cpb_cwp_monit() {
         monitored='unverified (unprivileged)'
     elif [[ "${active}" != yes ]]; then
         monitored=no
-    elif cpb_capture monit summary; then
-        if grep -Fq "'${svc}'" <<<"${CPB_OUT}"; then monitored=yes; else monitored=no; fi
     else
-        monitored="unverified (${CPB_EV})"
+        # "monit summary" talks to the daemon and may create its id file:
+        # check runs no monit command (CR-P04-001)
+        monitored='not verified (check runs no monit command)'
     fi
     cpb_state cwp.monit "installed=${installed} active=${active} configured=${configured} monitored=${monitored}"
     cpb_find INFO cwp.monit "$(cpb_is_root && echo ok || echo unprivileged)" \
@@ -355,28 +352,18 @@ _cpb_cwp_php() {
 }
 
 _cpb_cwp_php_one() {
-    local php="$1" id="cwp.php:$1" version='' line scan='' name f in=0
-    local -a builtin=() problems=()
-    local -A isbuiltin=() loads=()
-    if ! cpb_trusted_exec "${php}" -v; then
-        cpb_find UNVERIFIED "${id}" "${CPB_EV}" "not executed: ${CPB_TRUST_DETAIL:-${CPB_ERR}}"
+    local php="$1" id="cwp.php:$1" version='' line scan='' name f
+    local -a problems=()
+    local -A loads=()
+    # passive (CR-P04-001): version and scan directory from the build's
+    # php-config; the binary is never executed, so its built-in modules are
+    # left to the build phase's isolated probe
+    if ! cpb_php_build_info "${php}"; then
+        cpb_find UNVERIFIED "${id}" "$([[ "${PB_EV}" == absent ]] && echo insufficient || echo "${PB_EV}")" \
+            "version not established passively: no readable php-config or php_version.h beside ${php} (check executes no program)"
         return 0
     fi
-    [[ "${CPB_OUT}" =~ ^PHP\ ([${CPB_DIGIT}.]+) ]] && version="PHP ${BASH_REMATCH[1]}"
-    if cpb_trusted_exec "${php}" -n -m; then
-        while IFS= read -r line; do
-            case "${line}" in
-            '[PHP Modules]') in=1 ;;
-            '' | '[Zend Modules]') in=0 ;;
-            *) ((in == 0)) || builtin+=("${line}") ;;
-            esac
-        done <<<"${CPB_OUT}"
-    fi
-    for name in "${builtin[@]}"; do isbuiltin[${name,,}]=1; done
-    if cpb_trusted_exec "${php}" --ini; then
-        line="$(grep -E '^Scan for additional .ini files in:' <<<"${CPB_OUT}" || true)"
-        scan="${line#*:}" scan="${scan#"${scan%%[![:space:]]*}"}"
-    fi
+    version="PHP ${PB_VERSION} (${PB_SOURCE})" scan="${PB_INI_DIR}"
     local directives=0
     if [[ -n "${scan}" && "${scan}" == /* ]]; then
         for f in "$(cpb_host_path "${scan}")"/*.ini; do
@@ -391,12 +378,11 @@ _cpb_cwp_php_one() {
         done
     fi
     for name in $(printf '%s\n' "${!loads[@]}" | LC_ALL=C sort); do
-        [[ -z "${isbuiltin[${name}]+set}" ]] || problems+=("${name} is built in but loaded again")
         ((loads[${name}] < 2)) || problems+=("${name} loaded twice or more (${loads[${name}]} directives)")
     done
-    cpb_state "cwp.php.version:${php}" "${version:-unknown}"
-    cpb_state "cwp.php.builtin:${php}" "$(printf '%s ' "${builtin[@]}")"
-    local msg="${version:-version unknown}, ${#builtin[@]} built-in modules (-n -m), scan directory ${scan:-unknown} with ${directives} extension directives"
+    cpb_state "cwp.php.version:${php}" "PHP ${PB_VERSION}"
+    cpb_state "cwp.php.builtin:${php}" pending
+    local msg="${version}, scan directory ${scan:-unknown} with ${directives} extension directives; built-in modules pending (the binary is never executed by check)"
     ((${#problems[@]} == 0)) || msg+="; $(printf '%s; ' "${problems[@]}")"
     msg="${msg%; }; the inherited configuration is reported only and never copied"
     if ((${#problems[@]} > 0)); then

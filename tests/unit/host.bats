@@ -208,3 +208,12 @@ fake() {
     chmod 755 "${ROOT}/etc/private"
     [[ "${CPB_EV}" == denied ]]
 }
+
+@test "host: a relative path is malformed evidence, never an endless parent walk" {
+    run timeout 10 bash -c 'source "$1/lib/util.sh"; source "$1/lib/host.sh"; cpb_host_init ""
+        cpb_read_file "a b/c"; echo "$?|${CPB_EV}"
+        cpb_php_build_info " leading space row"; echo "$?|${PB_EV}"' _ "${CPB_REPO_ROOT}"
+    assert_success
+    assert_line --index 0 '1|malformed'
+    assert_line --index 1 '1|malformed'
+}

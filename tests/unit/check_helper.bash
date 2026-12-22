@@ -73,7 +73,11 @@ proc_process() {
 }
 
 # fake_php <path> <version line> [modules...]: an executable PHP for -v,
-# -n -m and --ini (answered from <path>.ini) inside the fixture tree
+# -n -m and --ini (answered from <path>.ini) inside the fixture tree.
+# Side-effect sentinels: every run is appended to data/sentinel/php, every
+# run that loads the startup configuration (no -n) to
+# data/sentinel/php-startup. Passive evidence beside it: <prefix>/bin/
+# php-config with the version (see php_config).
 fake_php() {
     local path="$1" version="$2" modules
     shift 2
@@ -81,6 +85,9 @@ fake_php() {
     modules="$(printf ' %q' "${@:-Core}")"
     cat >"${ROOT}${path}" <<FAKE
 #!/bin/bash
+mkdir -p $(printf '%q' "${ROOT}/data/sentinel")
+printf '%s %s\\n' $(printf '%q' "${path}") "\$*" >>$(printf '%q' "${ROOT}/data/sentinel/php")
+[[ " \$* " == *' -n '* ]] || printf '%s\\n' $(printf '%q' "${path}") >>$(printf '%q' "${ROOT}/data/sentinel/php-startup")
 case "\$*" in
 -v) echo $(printf '%q' "${version}") ;;
 '-n -m') printf '%s\\n' '[PHP Modules]'${modules} '' '[Zend Modules]' ;;
@@ -89,6 +96,26 @@ case "\$*" in
 esac
 FAKE
     chmod 0755 "${ROOT}${path}"
+    local prefix="${path%/*}"
+    prefix="${prefix%/*}"
+    if [[ "${version}" =~ ^PHP\ ([0-9]+\.[0-9]+\.[0-9]+) && ! -e "${ROOT}${prefix}/bin/php-config" ]]; then
+        php_config "${prefix}" "${BASH_REMATCH[1]}"
+    fi
+}
+
+# php_config <prefix> <version> [ini_dir]: the php-config script that every
+# PHP build installs as <prefix>/bin/php-config (passive version evidence;
+# the real script has the same assignments).
+php_config() {
+    local prefix="$1" version="$2" ini_dir="${3:-$1/etc/php.d}"
+    local -a v
+    IFS=. read -r -a v <<<"${version}"
+    # shellcheck disable=SC2016 # the real php-config has these literal assignments
+    put "${prefix#/}/bin/php-config" '#! /bin/sh' '' "SED=\"/usr/bin/sed\"" "prefix=\"${prefix}\"" \
+        'datarootdir="${prefix}/share"' 'exec_prefix="${prefix}"' "version=\"${version}\"" \
+        "vernum=\"$(printf '%d%02d%02d' "${v[0]}" "${v[1]}" "${v[2]:-0}")\"" \
+        "ini_path=\"${ini_dir%/*}\"" "ini_dir=\"${ini_dir}\"" 'extension_dir="${prefix}/lib/php/extensions"'
+    chmod 0755 "${ROOT}${prefix}/bin/php-config"
 }
 
 check_host() {

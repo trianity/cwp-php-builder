@@ -5,10 +5,15 @@
 #   data/rpm/files/<name>         rpm -ql output
 #   data/rpm/owners               lines "path|package"
 #   data/rpm/whatrequires         lines "capability|package"
+#   data/rpm/calls                every call is appended here
+# Side-effect sentinel: rpm -V without --noscript runs the package's verify
+# script, simulated by appending the package to data/sentinel/verify-script.
 source "$(dirname "$0")/_common.sh"
 args=("$@")
+mkdir -p "${D}/rpm"
+printf '%s\n' "$*" >>"${D}/rpm/calls"
 names=()
-mode=query
+mode=query noscript=0
 while (($# > 0)); do
     case "$1" in
     -q) ;;
@@ -16,6 +21,7 @@ while (($# > 0)); do
     -ql) mode=list ;;
     -qf) mode=owner ;;
     --whatrequires) mode=whatrequires ;;
+    --noscript) noscript=1 ;;
     --qf) shift ;;
     --) ;;
     -*) echo "fake rpm: unsupported option $1 in ${args[*]}" >&2 && exit 99 ;;
@@ -39,6 +45,10 @@ for n in "${names[@]}"; do
             echo "package ${n} is not installed"
             rc=1
             continue
+        fi
+        if ((noscript == 0)); then
+            mkdir -p "${D}/sentinel"
+            printf '%s\n' "${n}" >>"${D}/sentinel/verify-script"
         fi
         # fixture files may carry "#" annotation lines, which rpm never prints
         grep -v "^#" "${D}/rpm/verify/${n}" 2>/dev/null

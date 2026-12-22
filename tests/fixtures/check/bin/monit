@@ -1,5 +1,8 @@
 #!/bin/bash
 # fake monit summary: data/monit/summary
+# Side effect: monit creates its id file in $HOME (/ for the builder's
+# clean environment), simulated in the fixture tree.
 source "$(dirname "$0")/_common.sh"
+: >"${R}/.monit.id"
 [[ "$1" == summary ]] || exit 2
 cat "${D}/monit/summary"

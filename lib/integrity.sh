@@ -82,7 +82,7 @@ cpb_integrity_inputs() {
         unknown) continue ;;
         esac
         if [[ -z "${CPB_RPMV_EV[${name}]+set}" ]]; then
-            cpb_capture rpm -V -- "${name}" || true
+            cpb_capture rpm -V --noscript -- "${name}" || true
             # shellcheck disable=SC2004 # associative arrays declared in lib/packages.sh
             CPB_RPMV_OUT[${name}]="${CPB_OUT}" CPB_RPMV_EV[${name}]="${CPB_EV}"
         fi
@@ -126,7 +126,7 @@ cpb_integrity_protected() {
             continue
         fi
         cpb_state "protected.${name}.version" "${evr}"
-        cpb_capture rpm -V -- "${name}" || true
+        cpb_capture rpm -V --noscript -- "${name}" || true
         digest="$(_cpb_rpmv_digest "${CPB_OUT}")"
         cpb_state "protected.${name}.rpmv" "${digest}"
         hashed=0 unreadable=0

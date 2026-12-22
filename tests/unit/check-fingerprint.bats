@@ -46,6 +46,9 @@ state_of() { printf '%s\n' "${lines[@]}" | grep -E "^state $1=" || true; }
     local first
     first="$(fp)"
     fake_php "${PANEL_EXE}" 'PHP 8.3.31 (fpm-fcgi) (built: Dec 20 2026 00:00:00)'
+    # contract migration (CR-P04-001): the version comes from the build's
+    # php-config, which a patch upgrade replaces with the binary
+    php_config /usr/local/cwp/php71 8.3.31
     run_check
     [[ "$(fp)" != "${first}" ]]
     assert_line 'state panel.cwp-phpfpm.service.version=PHP 8.3.31'

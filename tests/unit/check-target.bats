@@ -44,6 +44,13 @@ manifest() {
     done
 }
 journal() { put "var/lib/cwp-php-builder/journal/$1" "${@:2}"; }
+# running_master: the target unit's master process runs ${P}/sbin/php-fpm,
+# the passive evidence that an installation without a manifest is runnable
+# (CR-P04-001: check executes no program)
+running_master() {
+    target_unit
+    proc_process 4000 "${P}/sbin/php-fpm" 'php-fpm: master process'
+}
 
 @test "target: no tree, unit or manifest is a first installation" {
     run_check
@@ -76,7 +83,7 @@ journal() { put "var/lib/cwp-php-builder/journal/$1" "${@:2}"; }
 @test "target: a runnable tree with CWP traces and no manifest is EXISTING_CWP_BUILD" {
     live_tree
     cwp_traces
-    target_unit
+    running_master # contract migration (CR-P04-001): passive runnability
     run_check
     assert_success
     [[ "$(finding_line target.state)" == 'PASS '*EXISTING_CWP_BUILD*'PHP 8.5.13'*'php-fpm85.service loaded active'* ]]
@@ -85,6 +92,7 @@ journal() { put "var/lib/cwp-php-builder/journal/$1" "${@:2}"; }
 
 @test "target: a runnable tree without traces or manifest is EXISTING_CUSTOM_BUILD" {
     live_tree
+    running_master # contract migration (CR-P04-001): passive runnability
     run_check
     assert_success
     assert_line 'state target.state=EXISTING_CUSTOM_BUILD'
@@ -132,12 +140,17 @@ journal() { put "var/lib/cwp-php-builder/journal/$1" "${@:2}"; }
     [[ "$(finding_line target.state)" == *INCONSISTENT*'PHP 8.4.16'*'8.5'* ]]
 }
 
-@test "target: a broken pre-existing PHP is INCONSISTENT and never promoted (matrix M)" {
+# Contract migration (CR-P04-001): check no longer runs the binary, so it
+# cannot see that it fails to start (formerly MANUAL, exit 10). It never
+# claims such an installation runnable: without a manifest or a running
+# master that is required evidence missing (exit 2), and nothing is
+# promoted. The build phase's isolated probe detects the failure.
+@test "target: a broken pre-existing PHP is never claimed runnable and never promoted (matrix M)" {
     live_tree
     printf '#!/bin/bash\necho "php-fpm: error while loading shared libraries" >&2\nexit 127\n' >"${ROOT}${P}/sbin/php-fpm"
     run_check
-    assert_failure 10
-    [[ "$(finding_line target.state)" == 'MANUAL '*INCONSISTENT*'does not run'*'never promoted to last known good'* ]]
+    assert_failure 2
+    [[ "$(finding_line target.state)" == 'UNVERIFIED '*'provisional EXISTING_CUSTOM_BUILD'*'runnable not established passively'* ]]
     [[ ! -e "${S}/manifests" ]]
 }
 
@@ -149,12 +162,15 @@ journal() { put "var/lib/cwp-php-builder/journal/$1" "${@:2}"; }
     [[ "$(finding_line target.state)" == *INCONSISTENT*'owned by the package vendor-php85'* ]]
 }
 
+# Contract migration (CR-P04-001): no target binary is executed at all, so
+# an unsafe directory no longer needs its own refusal; it is still never
+# executed.
 @test "target: a target binary in a directory others can write is never executed" {
     live_tree
     put data/stat "${P}/sbin|0|0|777|directory|-"
     run_check
-    assert_failure 2
-    [[ "$(finding_line target.state)" == 'FAIL '*'[untrusted]'*'not executed'* ]]
+    [[ ! -e "${ROOT}/data/sentinel/php" ]]
+    [[ "$(finding_line target.state)" == *'PHP 8.5.13 (php-config)'* ]]
 }
 
 @test "target: a candidate without a live tree is PARTIAL_INSTALL and leads to recover" {
@@ -194,6 +210,7 @@ journal() { put "var/lib/cwp-php-builder/journal/$1" "${@:2}"; }
         'state=stopped' 'state=rolling_back' 'state=rolled_back'
     journal op-3 'operation=activate' 'state=locked' 'state=inventoried' 'state=suspended' \
         'state=resuming_abort' 'state=aborted'
+    running_master # contract migration (CR-P04-001): passive runnability
     run_check
     assert_success
     [[ "$(finding_line recovery.journals)" == 'INFO '*'3 finished'* ]]
@@ -224,6 +241,7 @@ journal() { put "var/lib/cwp-php-builder/journal/$1" "${@:2}"; }
 
 @test "recovery: previous and failed trees are listed and kept" {
     live_tree
+    running_master # contract migration (CR-P04-001): passive runnability
     mkdir -p "${ROOT}/opt/alt/php-fpm85/usr.prev-op-1" "${ROOT}/opt/alt/php-fpm85/usr.failed-op-2"
     run_check
     assert_success
@@ -234,6 +252,7 @@ journal() { put "var/lib/cwp-php-builder/journal/$1" "${@:2}"; }
 
 @test "recovery: a prepared candidate with its build manifest awaits activation" {
     live_tree
+    running_master # contract migration (CR-P04-001): passive runnability
     mkdir -p "${ROOT}/opt/alt/php-fpm85/usr.new-0123456789ab"
     put var/lib/cwp-php-builder/builds/0123456789ab/manifest 'build=0123456789ab'
     run_check
@@ -276,8 +295,9 @@ journal() { put "var/lib/cwp-php-builder/journal/$1" "${@:2}"; }
     mkdir -p "${ROOT}/opt/alt/php-fpm85/usr.new-0123456789ab" "${ROOT}/opt/alt/php-fpm85/usr.prev-op-1"
     journal op-1 'operation=activate' 'state=stopped'
     local before after
-    before="$(cd "${ROOT}" && find . -path ./data/dnf -prune -o -printf '%p %m %s %T@\n' | sort)"
+    put data/rpm/calls # the fake rpm's own call log, excluded below
+    before="$(cd "${ROOT}" && find . \( -path ./data/dnf -o -path ./data/rpm/calls \) -prune -o -printf '%p %m %s %T@\n' | sort)"
     run_check
-    after="$(cd "${ROOT}" && find . -path ./data/dnf -prune -o -printf '%p %m %s %T@\n' | sort)"
+    after="$(cd "${ROOT}" && find . \( -path ./data/dnf -o -path ./data/rpm/calls \) -prune -o -printf '%p %m %s %T@\n' | sort)"
     [[ "${before}" == "${after}" ]]
 }

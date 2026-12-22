@@ -30,38 +30,49 @@ setup() {
     finding PASS repositories.epel
 }
 
+# Contract migration (CR-P04-001): check never runs dnf; repositories come
+# from their configuration, so the disabled state is set there.
 @test "packages: an approved repository that is not enabled fails with the command, never enabled" {
-    put data/dnf/repolist 'appstream AlmaLinux 9 - AppStream' 'baseos AlmaLinux 9 - BaseOS'
+    put etc/yum.repos.d/epel.repo '[epel]' 'name=EPEL 9' 'enabled=0'
     run_check
     assert_failure 2
     finding FAIL repositories.epel
     [[ "$(finding_line repositories.epel)" == *'dnf config-manager --set-enabled epel'* ]]
-    run grep -q -E 'config-manager|install|makecache' "${ROOT}/data/dnf/calls"
-    assert_failure
+    [[ ! -e "${ROOT}/data/dnf/calls" ]]
+    [[ "$(cat "${ROOT}/etc/yum.repos.d/epel.repo")" == *'enabled=0'* ]]
 }
 
-@test "packages: missing but available is listed for installation and does not fail" {
+# Contract migration (CR-P04-001): availability needs repository metadata,
+# which only dnf reads, and check never runs dnf. A missing package is
+# listed for installation, and its availability is required evidence that
+# check does not establish, so the result is not a pass.
+@test "packages: a missing package is listed for installation, and its availability is not claimed" {
     set_missing openssl-devel
     set_available openssl-devel 1:3.5.1-1.el9 x86_64 appstream
     run_check
-    assert_success
-    finding INFO packages.openssl-devel
-    [[ "$(finding_line packages.openssl-devel)" == *'missing but available'*appstream* ]]
+    assert_failure 2
+    [[ "$(finding_line packages.openssl-devel)" == 'UNVERIFIED '*'[insufficient] missing; availability from appstream not established'*'never runs dnf'* ]]
     [[ "$(finding_line packages.install)" == *openssl-devel* ]]
 }
 
-@test "packages: missing and unavailable fails naming the repository that should provide it" {
+# Contract migration (CR-P04-001): unavailability is not established
+# without dnf either; the finding still names the expected repository.
+@test "packages: a missing package names the repository that should provide it" {
     set_missing libsodium-devel
     run_check
     assert_failure 2
-    [[ "$(finding_line packages.libsodium-devel)" == 'FAIL '*'[absent] missing and unavailable'*epel* ]]
+    [[ "$(finding_line packages.libsodium-devel)" == 'UNVERIFIED '*'[insufficient] missing; availability from epel not established'* ]]
 }
 
-@test "packages: a package available only from an unlisted repository is unavailable" {
+# Contract migration (CR-P04-001): where a package is available is
+# repository metadata; check never claims it, from any repository.
+@test "packages: a package available only from an unlisted repository is never claimed available" {
     set_missing libsodium-devel
     set_available libsodium-devel 1.0.20-1.el9 x86_64 vendor-repo
     run_check
-    [[ "$(finding_line packages.libsodium-devel)" == 'FAIL '*'missing and unavailable'*vendor-repo* ]]
+    assert_failure 2
+    [[ "$(finding_line packages.libsodium-devel)" == 'UNVERIFIED '*'not established'* ]]
+    [[ "$(finding_line packages.libsodium-devel)" != *vendor-repo* ]]
 }
 
 @test "packages: a package of another architecture is installed but incompatible" {
@@ -84,14 +95,18 @@ setup() {
     [[ "$(finding_line packages.openssl-devel)" == 'FAIL '*'conflicting versions'* ]]
 }
 
-@test "packages: an available package that needs another version of an installed package is conflicting" {
+# Contract migration (CR-P04-001): the requirements of an available
+# package are repository metadata; without dnf a possible conflict is not
+# detected by check, and the missing package keeps the result from passing.
+# The build phase resolves it with dnf under the lock.
+@test "packages: a missing package whose requirements may conflict never passes" {
     set_missing libsodium-devel
     set_available libsodium-devel 1.0.20-1.el9 x86_64 epel
     set_installed libsodium 0:1.0.18-8.el9
     put data/dnf/requires/libsodium-devel 'libsodium(x86-64) = 1.0.20-1.el9' 'pkgconfig'
     run_check
     assert_failure 2
-    [[ "$(finding_line packages.libsodium-devel)" == 'FAIL '*'conflicting versions'*'libsodium(x86-64) = 1.0.20-1.el9'*'1.0.18-8.el9'* ]]
+    [[ "$(finding_line packages.libsodium-devel)" == 'UNVERIFIED '*'not established'* ]]
 }
 
 @test "packages: compatibility is judged from metadata, not from observed versions" {
@@ -110,24 +125,24 @@ setup() {
     [[ "$(printf '%s\n' "${lines[@]}" | grep -E '^[A-Z]+ +(packages|repositories)\.')" == "${first}" ]]
 }
 
-@test "packages: dnf is only used cache-only and never to install, refresh or change anything" {
+# Contract migration (CR-P04-001): stricter than before; not even a
+# cache-only dnf call (it writes logs and takes locks).
+@test "packages: dnf is never run, so it cannot install, refresh or change anything" {
     set_missing openssl-devel
     set_available openssl-devel
     run_check
-    local call
-    while IFS= read -r call; do
-        [[ " ${call} " == *' -C '* ]]
-        [[ "${call}" =~ (repolist|repoquery) ]]
-        [[ ! "${call}" =~ (install|upgrade|makecache|config-manager|remove|reinstall) ]]
-    done <"${ROOT}/data/dnf/calls"
+    [[ ! -e "${ROOT}/data/dnf/calls" ]]
 }
 
-@test "packages: without cached metadata a missing package fails as insufficient evidence" {
+# Contract migration (CR-P04-001): the metadata cache is never consulted,
+# so its absence changes nothing; a missing package is insufficient
+# evidence either way.
+@test "packages: without cached metadata a missing package is insufficient evidence" {
     set_missing openssl-devel
     put data/dnf/nocache
     run_check
     assert_failure 2
-    [[ "$(finding_line packages.openssl-devel)" == 'FAIL '*'[insufficient]'*'no cached repository metadata'* ]]
+    [[ "$(finding_line packages.openssl-devel)" == 'UNVERIFIED '*'[insufficient]'* ]]
     finding PASS packages.gcc
 }
 
@@ -136,8 +151,9 @@ setup() {
     set_missing openssl-devel
     run_check
     [[ ! -e "${ROOT}/data/dnf/calls" ]]
-    [[ "$(finding_line repositories.epel)" == *'[unprivileged]'*'enabled in /etc/yum.repos.d'* ]]
-    [[ "$(finding_line packages.openssl-devel)" == 'UNVERIFIED '*'[unprivileged]'* ]]
+    # contract migration (CR-P04-001): the same passive evidence as root
+    [[ "$(finding_line repositories.epel)" == *'[present]'*'enabled in /etc/yum.repos.d'* ]]
+    [[ "$(finding_line packages.openssl-devel)" == 'UNVERIFIED '*'[insufficient]'* ]]
     finding PASS packages.gcc
 }
 
@@ -167,10 +183,14 @@ setup() {
     [[ "$(finding_line packages.gcc)" == 'FAIL '*'[malformed]'* ]]
 }
 
-@test "packages: a missing dnf as root fails repository verification" {
+# Contract migration (CR-P04-001): dnf is never run, so its absence
+# changes nothing in check; repositories come from their configuration.
+@test "packages: a missing dnf changes nothing, because check never runs it" {
     remove_tool dnf
     run_check
-    [[ "$(finding_line repositories.dnf)" == 'FAIL '*'[tool-missing]'* ]]
+    assert_success
+    no_finding FAIL repositories.dnf
+    finding PASS repositories.epel
 }
 
 @test "packages: the package state is part of the pre-operation state" {
@@ -192,5 +212,6 @@ setup() {
     set_identity 1000
     set_missing openssl-devel
     run_check
-    [[ "$(finding_line packages.install)" == *'not determined without root'* ]]
+    # contract migration (CR-P04-001): the same list as root, never "none"
+    [[ "$(finding_line packages.install)" == *'once their availability is established): openssl-devel'* ]]
 }

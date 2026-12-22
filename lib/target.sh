@@ -286,17 +286,27 @@ _cpb_target_manifest() {
     fi
 }
 
+# _cpb_target_running <fpm> <MainPID>: passive proof that <fpm> runs: the
+# unit's master process executes exactly that file (not a deleted one).
+_cpb_target_running() {
+    local fpm="$1" pid="$2"
+    [[ "${pid}" =~ ^[1-9][${CPB_DIGIT}]{0,9}$ ]] || return 1
+    cpb_capture readlink -- "/proc/${pid}/exe" || return 1
+    [[ "${CPB_OUT%%$'\n'*}" == "${fpm}" ]]
+}
+
 # cpb_target_discover: classify the target as one of the seven states.
 cpb_target_discover() {
     local prefix dir svc fpm class='' reason='' status=PASS ev=ok version='' want unit='not loaded'
-    local load='' active='' sockets=0 s provisional=''
+    local load='' active='' sockets=0 s provisional='' mainpid='' unproven=''
     local -a configs=()
     prefix="$(cpb_get PHP_PREFIX)" svc="$(cpb_get PHP_SERVICE)"
     dir="${prefix%/*}" fpm="${prefix}/sbin/php-fpm"
     want="${CPB_TARGET_VERSION%.*}"
 
-    if cpb_capture systemctl show -p LoadState,ActiveState,FragmentPath -- "${svc}.service"; then
+    if cpb_capture systemctl show -p LoadState,ActiveState,FragmentPath,MainPID -- "${svc}.service"; then
         load="$(sed -n 's/^LoadState=//p' <<<"${CPB_OUT}")" active="$(sed -n 's/^ActiveState=//p' <<<"${CPB_OUT}")"
+        mainpid="$(sed -n 's/^MainPID=//p' <<<"${CPB_OUT}")"
         [[ "${load}" == not-found || -z "${load}" ]] || unit="${load} ${active}"
     else
         unit="unverified (${CPB_EV})"
@@ -337,18 +347,16 @@ cpb_target_discover() {
         if cpb_capture rpm -qf --qf '%{NAME}\n' -- "${fpm}"; then owner="${CPB_OUT%%$'\n'*}"; fi
         if [[ -n "${owner}" ]]; then
             class=INCONSISTENT reason="${fpm} is owned by the package ${owner}; package-owned files are never taken over"
-        elif ! cpb_trusted_exec "${fpm}" -v; then
-            if [[ "${CPB_EV}" == untrusted ]]; then
-                cpb_find FAIL target.state untrusted "${CPB_TRUST_DETAIL}: ${fpm} not executed, so the installation state cannot be classified"
-                return 0
-            fi
-            class=INCONSISTENT reason="${fpm} does not run (-v exit ${CPB_RC}: ${CPB_ERR%%$'\n'*}): a broken installation, never promoted to last known good"
-        elif [[ ! "${CPB_OUT}" =~ ^PHP\ ([${CPB_DIGIT}]+\.[${CPB_DIGIT}]+)(\.[${CPB_DIGIT}]+) ]]; then
-            class=INCONSISTENT reason="${fpm} -v printed no PHP version"
+        elif ! cpb_php_build_info "${fpm}"; then
+            # passive (CR-P04-001): the runtime is never executed
+            cpb_state target.state UNKNOWN
+            cpb_find UNVERIFIED target.state "$([[ "${PB_EV}" == absent ]] && echo insufficient || echo "${PB_EV}")" \
+                "runtime ${fpm} present, but its version is not established passively: no readable ${prefix}/bin/php-config or php_version.h (check executes no program), so the installation state cannot be classified"
+            return 0
         else
-            local minor="${BASH_REMATCH[1]}"
-            version="PHP ${minor}${BASH_REMATCH[2]}"
-            cpb_state target.version "${version}"
+            local minor="${PB_VERSION%.*}"
+            version="PHP ${PB_VERSION} (${PB_SOURCE})"
+            cpb_state target.version "PHP ${PB_VERSION}"
             if [[ "${minor}" != "${want}" ]]; then
                 class=INCONSISTENT reason="${version} at ${prefix} but the target is ${want}"
             else
@@ -357,13 +365,19 @@ cpb_target_discover() {
                 mismatch) class=INCONSISTENT reason="the builder manifest does not match: ${MF_DETAIL}" ;;
                 malformed) class=INCONSISTENT reason="the builder manifest ${mfile} is malformed (${MF_DETAIL})" ;;
                 absent | denied)
+                    _cpb_target_running "${fpm}" "${mainpid}" || unproven=1
                     if [[ -e "$(cpb_host_path "$(cpb_get PHP_FPM_POOL_DIR)/cwpsvc.conf")" || -e "$(cpb_host_path "$(cpb_get PHP_FPM_POOL_DIR)/users.conf")" ]]; then
-                        class=EXISTING_CWP_BUILD reason="runnable, CWP selector configuration (users.conf, cwpsvc.conf), no builder manifest"
+                        class=EXISTING_CWP_BUILD reason="CWP selector configuration (users.conf, cwpsvc.conf), no builder manifest"
                     else
-                        class=EXISTING_CUSTOM_BUILD reason="runnable, neither CWP traces nor a builder manifest"
+                        class=EXISTING_CUSTOM_BUILD reason="neither CWP traces nor a builder manifest"
+                    fi
+                    if [[ -n "${unproven}" ]]; then
+                        reason+="; runnable not established passively: no matching manifest and no running master of ${fpm} (check executes no program)"
+                    else
+                        reason+="; runnable: master process ${mainpid} runs ${fpm}"
                     fi
                     ;;
-                *) class=EXISTING_CUSTOM_BUILD reason="runnable; the manifest could not be verified (${MF_RESULT})" provisional=1 ;;
+                *) class=EXISTING_CUSTOM_BUILD reason="the manifest could not be verified (${MF_RESULT})" provisional=1 ;;
                 esac
             fi
         fi
@@ -378,6 +392,9 @@ cpb_target_discover() {
     if [[ -n "${provisional}" && "${status}" == PASS ]]; then
         status=UNVERIFIED ev="$(cpb_is_root && echo denied || echo unprivileged)"
         msg="provisional ${msg}; journal or manifest evidence unreadable"
+    elif [[ -n "${unproven}" && "${status}" == PASS ]]; then
+        status=UNVERIFIED ev=insufficient
+        msg="provisional ${msg}"
     fi
     cpb_state target.state "${class}"
     cpb_find "${status}" target.state "${ev}" "${msg}"

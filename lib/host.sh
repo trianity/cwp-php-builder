@@ -217,16 +217,33 @@ cpb_capture() {
     _cpb_capture_program "${CPB_TOOL}" "$@"
 }
 
+# Execution policy (CR-P04-001). Discovery is passive: it executes no
+# existing PHP, panel or other host binary found on the system, only the
+# fixed system tools named in this library (rpm, systemctl, stat, ...), and
+# reads everything else as data. cpb_discovery_passive switches the policy
+# for the rest of the process; it cannot be switched back. The active
+# interface below stays for the build phase's isolated probes (P04-D).
+CPB_EXEC_POLICY=active
+
+# cpb_discovery_passive: from now on cpb_trusted_exec refuses.
+cpb_discovery_passive() {
+    [[ "${CPB_EXEC_POLICY}" == passive ]] || declare -gr CPB_EXEC_POLICY=passive
+}
+
 # cpb_trusted_exec <absolute path> <args...>: run a host program found by
-# discovery (for example a PHP binary for its -v output) only if the path is
-# canonical and every component, the program included, is owned by root and
-# not writable by group or others. Otherwise set CPB_TRUST_DETAIL, print it
-# to stderr and return 1 without running anything.
+# discovery only if the execution policy is active, the path is canonical
+# and every component, the program included, is owned by root and not
+# writable by group or others. Otherwise set CPB_TRUST_DETAIL, print it to
+# stderr and return 1 without running anything. Ownership and mode do not
+# constrain what the program writes: an active probe also needs write
+# isolation, which P04-D provides.
 cpb_trusted_exec() {
     local path="$1" comp='' part owner mode type
     shift
     CPB_TRUST_DETAIL=''
-    if [[ "${path}" != /* || "${path}" == *//* || "/${path}/" == */./* || "/${path}/" == */../* ]]; then
+    if [[ "${CPB_EXEC_POLICY}" == passive ]]; then
+        CPB_TRUST_DETAIL='discovery executes no existing program (passive)'
+    elif [[ "${path}" != /* || "${path}" == *//* || "/${path}/" == */./* || "/${path}/" == */../* ]]; then
         CPB_TRUST_DETAIL="${path}: not a canonical absolute path"
     else
         local -a parts
@@ -261,12 +278,67 @@ cpb_trusted_exec() {
     _cpb_capture_program "$(cpb_host_path "${path}")" "$@"
 }
 
+# cpb_php_build_info <binary>: passive version evidence of the PHP build
+# that installed <binary> (<prefix>/bin or <prefix>/sbin), read as data and
+# never executed: <prefix>/bin/php-config ("version", "ini_dir"), else
+# <prefix>/include/php/main/php_version.h (PHP_VERSION). Sets PB_VERSION
+# ("x.y.z" or empty), PB_SOURCE (php-config, php_version.h or empty),
+# PB_INI_DIR (absolute literal or empty) and PB_EV (ok, absent, denied or
+# malformed). Values must be literal: anything with "$", a backquote or a
+# backslash is malformed, never expanded.
+# Limits: this states which build installed the files, not that the binary
+# is intact or runnable; that needs a manifest, a running process or an
+# active probe.
+cpb_php_build_info() {
+    local prefix="${1%/*}" line ev
+    prefix="${prefix%/*}"
+    PB_VERSION='' PB_SOURCE='' PB_INI_DIR='' PB_EV=absent
+    if [[ "$1" != /?*/?* ]]; then
+        PB_EV=malformed
+        return 1
+    fi
+    if cpb_read_file "${prefix}/bin/php-config"; then
+        PB_EV=malformed
+        while IFS= read -r line; do
+            if [[ "${line}" =~ ^version=\"([${CPB_DIGIT}]{1,3}\.[${CPB_DIGIT}]{1,3}\.[${CPB_DIGIT}]{1,3})[^\"$\`\\]*\"$ ]]; then
+                PB_VERSION="${BASH_REMATCH[1]}"
+            elif [[ "${line}" =~ ^ini_dir=\"(/[^\"$\`\\[:space:]]*)\"$ ]]; then
+                PB_INI_DIR="${BASH_REMATCH[1]}"
+            fi
+        done <<<"${CPB_OUT}"
+        if [[ -n "${PB_VERSION}" ]]; then
+            PB_SOURCE=php-config PB_EV=ok
+            return 0
+        fi
+    else
+        ev="${CPB_EV}"
+        [[ "${ev}" == absent ]] || PB_EV="${ev}"
+    fi
+    if cpb_read_file "${prefix}/include/php/main/php_version.h"; then
+        PB_EV=malformed
+        while IFS= read -r line; do
+            if [[ "${line}" =~ ^#[[:space:]]*define[[:space:]]+PHP_VERSION[[:space:]]+\"([${CPB_DIGIT}]{1,3}\.[${CPB_DIGIT}]{1,3}\.[${CPB_DIGIT}]{1,3})[^\"]*\"$ ]]; then
+                PB_VERSION="${BASH_REMATCH[1]}" PB_SOURCE=php_version.h PB_EV=ok
+                return 0
+            fi
+        done <<<"${CPB_OUT}"
+    elif [[ "${CPB_EV}" != absent && "${PB_EV}" == absent ]]; then
+        PB_EV="${CPB_EV}"
+    fi
+    return 1
+}
+
 # cpb_read_file <absolute host path>: set CPB_OUT to the content and CPB_EV
 # to ok, absent, denied or malformed (not a regular file).
 cpb_read_file() {
     local f
-    f="$(cpb_host_path "$1")"
     CPB_OUT='' CPB_RC=0
+    # only absolute paths: the parent walk below ends at /
+    if [[ "$1" != /* ]]; then
+        CPB_EV=malformed
+        return 1
+    fi
+    f="$(cpb_host_path "$1")"
     if [[ ! -e "${f}" && ! -L "${f}" ]]; then
         # absent only if the nearest existing ancestor can be searched
         local parent="$1"
